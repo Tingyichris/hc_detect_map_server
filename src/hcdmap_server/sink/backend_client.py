@@ -2,8 +2,8 @@
 
 Every result gets a deterministic event_id (uuid5 over stable fields) so retries and a
 fusion restart produce the same id -> backend upserts, no duplicates. If the backend is
-unreachable, items are appended to a jsonl queue on disk and drained in the background.
-Never blocks the caller.
+unreachable, items are appended to a jsonl queue on disk and retried every
+RETRY_INTERVAL_S in the background. Never blocks the caller.
 """
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ from ..config import Config
 log = logging.getLogger(__name__)
 
 _NS = uuid.UUID("6f5a1d2e-0000-4000-8000-000000000000")
+
+RETRY_INTERVAL_S = 15.0
 
 _ROUTES = {
     "pickup": "/api/ingest/pickups",
@@ -52,7 +54,14 @@ class BackendSink:
         self._pending.put_nowait((kind, body))
 
     async def run(self) -> None:
-        await self._drain_disk_queue()
+        await asyncio.gather(self._post_submitted(), self._retry_periodically())
+
+    async def _retry_periodically(self) -> None:
+        while True:
+            await self._drain_disk_queue()
+            await asyncio.sleep(RETRY_INTERVAL_S)
+
+    async def _post_submitted(self) -> None:
         while True:
             kind, body = await self._pending.get()
             ok = await self._post(kind, body)
@@ -80,16 +89,27 @@ class BackendSink:
             f.write(json.dumps({"kind": kind, "body": body}) + "\n")
 
     async def _drain_disk_queue(self) -> None:
-        if not self._queue_path.exists():
+        # Move the queue aside first: failures submitted while draining append to a fresh
+        # file instead of being overwritten. A leftover .draining file (crash) is resumed.
+        draining = self._queue_path.with_name(self._queue_path.name + ".draining")
+        if self._queue_path.exists() and not draining.exists():
+            self._queue_path.replace(draining)
+        if not draining.exists():
             return
-        lines = self._queue_path.read_text().splitlines()
-        remaining: list[str] = []
+        lines = [line for line in draining.read_text().splitlines() if line.strip()]
+        backend_down = False
+        remaining = 0
         for line in lines:
             try:
                 item = json.loads(line)
             except json.JSONDecodeError:
+                log.error("dropping corrupt retry queue line: %.200s", line)
                 continue
-            if not await self._post(item["kind"], item["body"]):
-                remaining.append(line)
-        self._queue_path.write_text("\n".join(remaining) + ("\n" if remaining else ""))
-        log.info("disk retry queue drained; %d still pending", len(remaining))
+            # Once the backend fails, requeue the rest without waiting on each timeout.
+            if backend_down or not await self._post(item["kind"], item["body"]):
+                backend_down = True
+                self._append_disk(item["kind"], item["body"])
+                remaining += 1
+        draining.unlink()
+        if lines:
+            log.info("disk retry queue drained; %d still pending", remaining)
