@@ -87,3 +87,17 @@ def test_same_plate_records_crossing_again_after_full_loop():
     assert engine._handoff_bindings[handoff_id] == gid
     assert engine.plates[gid].crossing_counts["cam_a"] == 2
     assert len(engine.matcher.log_for("cam_a").crossings) == 2
+
+
+def test_downstream_entry_before_upstream_exit_keeps_one_gid():
+    engine = FusionEngine(Config(), _map())
+    estimate = engine.travel.get("cam_a", "cam_b").estimate()
+    engine.on_event(event("cam_a", "entry", 1, "red", 10.0))
+    gid = engine._binding[("cam_a", 1)]
+
+    engine.on_event(event("cam_b", "entry", 7, "red", 10.0 + estimate))
+    engine.on_event(event("cam_a", "exit", 1, "red", 10.5 + estimate))
+
+    assert engine._binding[("cam_b", 7)] == gid
+    assert list(engine.plates) == [gid]
+    assert gid not in engine._handoffs.get("cam_b", [])

@@ -245,7 +245,9 @@ class FusionEngine:
                 candidates.append((abs(travel_s - estimator.estimate()), order, candidate))
         gid = min(candidates)[2] if candidates else None
         if gid is not None:
-            waiting.remove(gid)
+            # Active candidates (downstream entry before upstream exit) are not queued.
+            while gid in waiting:
+                waiting.remove(gid)
             plate = self.plates[gid]
             plate.s = cam.span[0]
             plate.last_ts = ev.ts
@@ -315,7 +317,8 @@ class FusionEngine:
             p.status = "predicted"
 
         downstream = self._next_camera(cam.id)
-        if downstream is None:
+        if downstream is None or downstream in p.seen_by:
+            # Already acquired downstream; queueing it again would leave a stale handoff.
             return
         # Entry already started interpolation across the current camera-to-camera segment.
         # Exit only means the plate is no longer directly observed; snapping it to span[1]
