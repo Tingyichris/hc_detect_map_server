@@ -26,6 +26,15 @@ async def _consume_loop(cfg, consumer: Consumer, engine_ref: dict, sink: Backend
     async for msg in consumer.stream():
         engine: FusionEngine = engine_ref["engine"]
         if isinstance(msg, PlateEvent):
+            log.info(
+                "plate event source=%s camera=%s plate_id=%s event=%s ts=%.3f handoff_id=%s",
+                msg.source_id or "",
+                msg.camera_id,
+                msg.plate_id,
+                msg.event,
+                msg.ts,
+                msg.handoff_id or "",
+            )
             logical_id = engine.map.source_to_camera.get(msg.source_id or msg.camera_id, msg.camera_id)
             engine.on_event(msg.model_copy(update={"camera_id": logical_id}))
         elif isinstance(msg, CameraStatus):
