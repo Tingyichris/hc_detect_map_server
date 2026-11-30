@@ -89,3 +89,17 @@ def test_offbelt_candidate_becomes_pickup_body_for_backend():
     assert body["class"] == "red"
     assert "plate_class" not in body
     assert body["integrity"] == "estimated"
+
+
+def test_segment_attributes_only_its_upstream_table():
+    tm = _map()
+    tables = {(s.upstream_id, s.downstream_id): s.tables for s in tm.segments}
+    assert tables == {("cam_a", "cam_b"): ["T01"], ("cam_b", "cam_a"): ["T02"]}
+
+    engine = FusionEngine(Config(), tm)
+    engine.on_event(_event("entry", ts=10.0))
+    engine.on_event(_event("exit", ts=11.0))
+    [uc] = engine.tick(20.0)
+    pickup = detect(uc, tm, camera_states={}, offbelt_gids=set(), coldstart_done=False)
+
+    assert (pickup.method, pickup.table_id, pickup.confidence) == ("conservation", "T01", 0.75)

@@ -83,22 +83,20 @@ class TrackMap:
         raw_segs = build_segments([(c.id, c.counting_s) for c in cameras.values()])
         segments: list[Segment] = []
         for up_id, dn_id, s0, s1 in raw_segs:
-            up, dn = cameras[up_id], cameras[dn_id]
+            up = cameras[up_id]
             # A view is exactly the conveyor section between adjacent camera checkpoints.
             # Ignore legacy hand-drawn view_span_px values when running fusion.
             up.span = (s0, s1)
-            overlap = False
-            gap = 0.0
+            # Half-open [s0, s1): the downstream checkpoint belongs to the next segment.
             tables = [
                 c.table_id
                 for c in cameras.values()
                 if c.role == "table"
                 and c.table_id
-                and geom.forward_gap(s0, c.counting_s) <= geom.forward_gap(s0, s1)
+                and geom.forward_gap(s0, c.counting_s) < geom.forward_gap(s0, s1)
             ]
             segments.append(Segment(
-                up_id, dn_id, s0, s1, tables=tables, has_overlap=overlap, gap_len=gap,
-                handoff_only=up.turn_point_s is not None,
+                up_id, dn_id, s0, s1, tables=tables, handoff_only=up.turn_point_s is not None,
             ))
 
         return cls(
