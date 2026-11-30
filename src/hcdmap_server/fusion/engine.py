@@ -223,7 +223,14 @@ class FusionEngine:
         if upstream_id is not None:
             estimator = self.travel.get(upstream_id, cam.id)
             lo, hi = estimator.match_window(self.cfg.fusion.match_window_s)
-            for order, candidate in enumerate(waiting):
+            waiting_ids = list(dict.fromkeys(waiting))
+            active_ids = [
+                gid for gid, plate in self.plates.items()
+                if gid not in waiting_ids
+                and upstream_id in plate.seen_by
+                and cam.id not in plate.seen_by
+            ]
+            for order, candidate in enumerate(waiting_ids + active_ids):
                 if candidate not in self.plates:
                     continue
                 plate = self.plates[candidate]
