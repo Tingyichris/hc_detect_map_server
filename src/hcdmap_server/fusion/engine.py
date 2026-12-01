@@ -167,6 +167,14 @@ class FusionEngine:
         self, plate: Plate, start_s: float, target_s: float, now: float,
         duration_s: float | None = None,
     ) -> None:
+        # Preserve the position already shown when an out-of-order camera
+        # event advances the same plate to the next segment.  Restarting from
+        # the segment boundary makes the frontend visibly pause and jump.
+        if plate.motion_started_at > 0 and now >= plate.motion_started_at:
+            elapsed = now - plate.motion_started_at
+            progress = min(1.0, max(0.0, elapsed / max(0.5, plate.motion_duration_s)))
+            old_gap = self.map.geom.forward_gap(plate.motion_start_s, plate.motion_target_s)
+            start_s = (plate.motion_start_s + old_gap * progress) % 1.0
         gap = self.map.geom.forward_gap(start_s, target_s)
         loop_seconds = self.travel.loop_seconds_estimate() or self.map.approx_loop_seconds or 120.0
         plate.s = start_s
