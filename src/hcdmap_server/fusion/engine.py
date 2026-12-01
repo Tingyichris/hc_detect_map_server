@@ -1,7 +1,7 @@
 """Global plate list: assign gids, bind plate IDs across overlapping cameras, fuse positions.
 
-The current implementation records crossings and exposes overdue pickup candidates to the
-main loop. Advanced matching, re-acquire and dead-reckoning bodies are still marked TODO.
+Records crossings, exposes overdue pickup candidates to the main loop and forgets plates
+once their pickup is emitted or no camera has seen them for a loop.
 """
 from __future__ import annotations
 
@@ -205,6 +205,7 @@ class FusionEngine:
                 while gid in unmatched:
                     unmatched.remove(gid)
             plate = self.plates[gid]
+            self.offbelt_gids.discard(gid)
             plate.s = cam.span[0]
             plate.last_ts = ev.ts
             plate.status = "tracked"
@@ -249,6 +250,7 @@ class FusionEngine:
             while gid in waiting:
                 waiting.remove(gid)
             plate = self.plates[gid]
+            self.offbelt_gids.discard(gid)
             plate.s = cam.span[0]
             plate.last_ts = ev.ts
             plate.status = "tracked"
@@ -388,11 +390,12 @@ class FusionEngine:
             plate.status = "tracked" if plate.seen_by else "predicted"
 
     def mark_pickup_emitted(self, gid: str) -> None:
-        """Remove a confirmed pickup from the live belt inventory."""
-        plate = self.plates.get(gid)
-        if plate is None:
-            return
-        plate.status = "lost"
+        """A confirmed pickup has left the belt for good: forget the plate entirely."""
+        self._forget(gid)
+
+    def _forget(self, gid: str) -> None:
+        self.plates.pop(gid, None)
+        self.offbelt_gids.discard(gid)
         for key, bound_gid in list(self._binding.items()):
             if bound_gid == gid:
                 del self._binding[key]
@@ -403,9 +406,33 @@ class FusionEngine:
             if bound_gid == gid:
                 del self._handoff_bindings[handoff_id]
 
+    def _expire_unresolved(self, now: float) -> None:
+        """Drop plates no camera has seen for a loop and that never became a pickup.
+
+        They are left over from turn (handoff-only) segments or segments without a table,
+        where a missing plate is not billed; otherwise they stay on the map as ghosts.
+        A plate whose counting-line crossing is still undecided is kept, so a pending
+        pickup always reaches `detect` before its plate is dropped.
+        """
+        loop_seconds = self.travel.loop_seconds_estimate() or self.map.approx_loop_seconds or 120.0
+        upstream_ids = {segment.upstream_id for segment in self.map.segments}
+        undecided = {
+            crossing.gid
+            for camera_id, crossing_log in self.matcher.logs.items() if camera_id in upstream_ids
+            for crossing in crossing_log.crossings if not crossing.matched_downstream
+        }
+        stale = [
+            gid for gid, plate in self.plates.items()
+            if not plate.seen_by and gid not in undecided and now - plate.last_ts > loop_seconds
+        ]
+        for gid in stale:
+            self._forget(gid)
+
     # -- periodic tick --------------------------------------------------------------
     def tick(self, now: float) -> list[UnmatchedCrossing]:
-        """Advance predicted plates, run checkpoint alignment, expire stale plates."""
+        """Advance predicted plates, run checkpoint alignment, drop unresolved plates."""
+        # Expire first: a crossing reported overdue below must reach `detect` with its plate.
+        self._expire_unresolved(now)
         for plate in self.plates.values():
             if plate.status == "lost":
                 continue
@@ -424,5 +451,4 @@ class FusionEngine:
                 # here so the 0.5s tick loop does not submit the same pickup repeatedly.
                 uc.crossing.matched_downstream = True
                 overdue.append(uc)
-        # TODO: expire plates with status == "lost" once emitted; drop plates unseen for >> loop time.
         return overdue
