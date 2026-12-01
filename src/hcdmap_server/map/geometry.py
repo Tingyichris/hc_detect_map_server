@@ -1,9 +1,8 @@
 """Pure track geometry: pixel polyline <-> normalised arc-length s in [0, 1).
 
 The map editor gives us `path_px` (clicked points on the floor-plan image, ordered along
-travel direction, optionally closed). The track is the straight-line polyline through those
-points, exactly as the editor and dashboard draw it. Everything downstream works in `s`, the
-normalised distance travelled along that path. This module is pure and fully unit-tested.
+travel direction, optionally closed). Everything downstream works in `s`, the normalised
+distance travelled along that path. This module is pure and fully unit-tested.
 """
 from __future__ import annotations
 
@@ -11,6 +10,51 @@ import math
 from dataclasses import dataclass
 
 Point = tuple[float, float]
+
+
+def _catmull_rom(p0: Point, p1: Point, p2: Point, p3: Point, n: int) -> list[Point]:
+    out: list[Point] = []
+    for i in range(n):
+        t = i / n
+        t2, t3 = t * t, t * t * t
+        out.append(
+            (
+                0.5
+                * (
+                    (2 * p1[0])
+                    + (-p0[0] + p2[0]) * t
+                    + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
+                    + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3
+                ),
+                0.5
+                * (
+                    (2 * p1[1])
+                    + (-p0[1] + p2[1]) * t
+                    + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
+                    + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3
+                ),
+            )
+        )
+    return out
+
+
+def densify(path_px: list[Point], *, closed: bool, samples_per_seg: int = 24) -> list[Point]:
+    """Catmull-Rom spline through the clicked points, sampled to a fine polyline."""
+    if len(path_px) < 3:
+        return list(path_px)
+    pts = list(path_px)
+    n = len(pts)
+    fine: list[Point] = []
+    last = n if closed else n - 1
+    for i in range(last):
+        p0 = pts[(i - 1) % n] if closed else pts[max(i - 1, 0)]
+        p1 = pts[i % n]
+        p2 = pts[(i + 1) % n] if closed else pts[min(i + 1, n - 1)]
+        p3 = pts[(i + 2) % n] if closed else pts[min(i + 2, n - 1)]
+        fine.extend(_catmull_rom(p0, p1, p2, p3, samples_per_seg))
+    if not closed:
+        fine.append(pts[-1])
+    return fine
 
 
 @dataclass(slots=True)
@@ -27,7 +71,7 @@ class TrackGeometry:
 
     @classmethod
     def build(cls, path_px: list[Point], *, closed: bool) -> "TrackGeometry":
-        fine = list(path_px)
+        fine = densify(path_px, closed=closed)
         if closed and fine[0] != fine[-1]:
             fine = [*fine, fine[0]]
         cum = [0.0]

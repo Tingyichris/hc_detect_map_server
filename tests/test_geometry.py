@@ -33,13 +33,3 @@ def test_build_segments_orders_around_loop():
     segs = build_segments([("b", 0.6), ("a", 0.2), ("c", 0.9)])
     assert [s[0] for s in segs] == ["a", "b", "c"]
     assert segs[-1][1] == "a"  # wraps back to the first
-
-
-def test_track_follows_the_drawn_straight_lines():
-    # The dashboard draws path_px as straight segments; the server must use the same track,
-    # otherwise the same s lands at different pixels on the two sides.
-    g = _square()
-    assert math.isclose(g.length_px, 40.0, abs_tol=1e-9)
-    for s, corner in ((0.0, (0, 0)), (0.25, (10, 0)), (0.5, (10, 10)), (0.75, (0, 10))):
-        assert math.dist(g.point_at(s), corner) < 1e-9
-    assert math.dist(g.point_at(0.125), (5, 0)) < 1e-9

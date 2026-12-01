@@ -13,7 +13,7 @@ floorplan:
 
 track:
   # Clicked on the floor-plan image, in image pixels, ordered along travel direction.
-  # The track is the straight-line polyline through these points (as drawn); arc-length s runs along it.
+  # Rendered as a Catmull-Rom spline, sampled internally to a fine polyline for arc-length.
   path_px:
     - [120, 340]
     - [430, 332]

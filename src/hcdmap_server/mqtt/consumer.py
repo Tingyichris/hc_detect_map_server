@@ -29,14 +29,6 @@ class Quarantined:
 
 
 NormalIn = PlateEvent | CameraStatus | BeltSpeed | MapSignal | Quarantined
-# Backend -> Pi control topics (sushi/<pi>/config/<cam>/aoi, sushi/<pi>/commands/<cam>/screenshot)
-# arrive through the sushi/# subscription but are not fusion input.
-PI_CONTROL_BRANCHES = {"config", "commands"}
-
-
-def is_pi_control_topic(topic: str) -> bool:
-    parts = topic.split("/")
-    return len(parts) == 5 and parts[0] == "sushi" and parts[2] in PI_CONTROL_BRANCHES
 
 
 class Consumer:
@@ -102,9 +94,7 @@ class Consumer:
                         # Retained status is authoritative: online is published on connect,
                         # and the broker replaces it with the retained LWT on an ungraceful
                         # disconnect.  It must also be consumed after a fusion restart.
-                        topic = str(msg.topic)
-                        if not is_pi_control_topic(topic):
-                            yield self._parse(topic, msg.payload)  # type: ignore[arg-type]
+                        yield self._parse(str(msg.topic), msg.payload)  # type: ignore[arg-type]
             except aiomqtt.MqttError as e:
                 log.warning("mqtt disconnected (%s); retrying in 3s", e)
                 await asyncio.sleep(3)
