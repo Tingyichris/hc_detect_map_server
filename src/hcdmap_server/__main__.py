@@ -9,6 +9,7 @@ import time
 from .config import load
 from .fusion.engine import FusionEngine, TrackLost
 from .fusion.pickup import Pickup, detect as detect_pickup
+from .fusion.visibility import is_plate_visible
 from .map.model import TrackMap, fetch_current
 from .mqtt.consumer import Consumer, Quarantined
 from .mqtt.schema import CameraStatus, MapSignal, PlateEvent
@@ -162,7 +163,7 @@ async def _tick_loop(cfg, engine_ref: dict, sink: BackendSink, hub: Hub):
              "status": p.status,
              "seen_by": list(p.seen_by), "confidence": round(p.confidence, 3)}
             for p in engine.plates.values()
-            if p.status != "lost" and p.pending_until <= now
+            if is_plate_visible(p, now, cfg.fusion.match_window_s)
         ]
         by_class: dict[str, int] = {}
         for p in plates:
