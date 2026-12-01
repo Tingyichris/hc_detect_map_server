@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 CONTRACT_VERSION = 1
 
 EventKind = Literal[
-    "entry", "update", "exit", "catch", "catch_suspected", "catch_revoked"
+    "entry", "update", "exit", "catch", "catch_suspected", "catch_revoked", "track_lost"
 ]
 CamState = Literal["online", "degraded", "offline"]
 CamReason = Literal["ok", "occluded", "low_light", "moved", "rtsp_lost", "lwt"]
@@ -30,6 +30,11 @@ class PlateEvent(BaseModel):
     role: str | None = None
     status: str | None = None
     color_source: str | None = None
+    # track_lost only: the Pi gave up reconnecting this plate's track (no exit, no catch).
+    reason: str | None = None
+    missing_seconds: float | None = None
+    last_progress: float | None = None
+    last_seen_at: float | None = None  # Unix seconds of the last detection
 
     model_config = {"populate_by_name": True, "extra": "ignore"}
 

@@ -41,7 +41,7 @@ Auth: `Authorization: Bearer <service-token>` (shared secret, per deployment).
 ```json
 {
   "event_id": "...", "store_id": "store-001",
-  "kind": "camera_occluded",           // camera_occluded | conservation_mismatch | low_confidence_pickup | clock_skew | bad_payload | belt_stopped
+  "kind": "camera_occluded",           // camera_occluded | conservation_mismatch | low_confidence_pickup | clock_skew | bad_payload | belt_stopped | track_lost
   "camera_id": "cam_t02",
   "detail": "occluded 42s while 3 plates entered segment",
   "ts": 1725800040.0,

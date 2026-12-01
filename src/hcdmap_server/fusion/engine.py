@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from ..config import Config
@@ -36,6 +37,25 @@ class Plate:
     pending_until: float = 0.0
 
 
+@dataclass(slots=True, frozen=True)
+class TrackLost:
+    """A camera lost a plate's track without an exit or catch: an anomaly, never a pickup."""
+
+    camera_id: str
+    source_id: str
+    plate_id: int
+    gid: str | None
+    plate_class: str
+    reason: str
+    missing_seconds: float | None
+    last_progress: float | None
+    last_seen_at: float | None
+    downstream_tracked: bool    # another camera already holds the plate
+
+
+TRACK_LOST_MEMORY = 4096
+
+
 class FusionEngine:
     def __init__(self, cfg: Config, track_map: TrackMap) -> None:
         self.cfg = cfg
@@ -56,6 +76,8 @@ class FusionEngine:
         # Stable identity shared by upstream and downstream detector events.
         self._handoff_bindings: dict[str, str] = {}
         self.offbelt_gids: set[str] = set()
+        # Seen track_lost keys, so a redelivered event (MQTT QoS 1) is handled once.
+        self._track_lost_seen: OrderedDict[tuple, None] = OrderedDict()
 
     def reset_live_state(self) -> None:
         """Clear ephemeral tracking state while preserving map and learned travel times."""
@@ -65,6 +87,7 @@ class FusionEngine:
         self._unmatched_entries.clear()
         self._handoff_bindings.clear()
         self.offbelt_gids.clear()
+        self._track_lost_seen.clear()
         self.matcher = CheckpointMatcher(
             self.travel, self.cfg.fusion.match_window_s
         )
@@ -139,11 +162,14 @@ class FusionEngine:
         return f"p_{next(self._gid_counter):06d}"
 
     # -- ingest -----------------------------------------------------------------
-    def on_event(self, ev: PlateEvent) -> None:
+    def on_event(self, ev: PlateEvent) -> TrackLost | None:
+        """Apply one camera event; a first-seen `track_lost` is returned for anomaly reporting."""
         cam = self.map.cameras.get(ev.camera_id)
         if cam is None:
             log.warning("event from unknown camera %s (not in map v%d)", ev.camera_id, self.map.version)
-            return
+            return None
+        if ev.event == "track_lost":
+            return self._on_track_lost(ev)
         if ev.event == "entry":
             self._on_entry(ev, cam)
         elif ev.event == "update":
@@ -156,6 +182,7 @@ class FusionEngine:
             self._on_catch(ev, cam)
         else:
             self._on_exit(ev, cam)
+        return None
 
     def _next_camera(self, camera_id: str) -> str | None:
         for segment in self.map.segments:
@@ -325,8 +352,13 @@ class FusionEngine:
 
         if not p.seen_by:
             p.status = "predicted"
+        self._hand_downstream(gid, cam.id)
 
-        downstream = self._next_camera(cam.id)
+    def _hand_downstream(self, gid: str, camera_id: str) -> None:
+        """Leave `camera_id`'s plate to the next camera: merge a provisional downstream gid
+        created by an early entry, or queue the plate for the next entry."""
+        p = self.plates[gid]
+        downstream = self._next_camera(camera_id)
         if downstream is None or downstream in p.seen_by:
             # Already acquired downstream; queueing it again would leave a stale handoff.
             return
@@ -339,7 +371,7 @@ class FusionEngine:
         # Reconcile it with the same entry-to-entry travel window used above;
         # comparing the two events directly to the generic 2 s window loses the
         # identity whenever cameras are more than 2 s apart.
-        estimator = self.travel.get(cam.id, downstream)
+        estimator = self.travel.get(camera_id, downstream)
         lo, hi = estimator.match_window(self.cfg.fusion.match_window_s)
         late_candidates: list[tuple[float, int, str]] = []
         for order, candidate in enumerate(unmatched):
@@ -367,8 +399,38 @@ class FusionEngine:
             p.motion_target_s = late.motion_target_s
             p.motion_started_at = late.motion_started_at
             p.motion_duration_s = late.motion_duration_s
-        else:
-            self._handoffs.setdefault(downstream, []).append(gid)
+        elif gid not in self._handoffs.setdefault(downstream, []):
+            self._handoffs[downstream].append(gid)
+
+    def _on_track_lost(self, ev: PlateEvent) -> TrackLost | None:
+        """Drop this camera's hold on the plate without a crossing, so it never counts as a
+        pickup. The global plate keeps moving for the downstream handoff; if downstream
+        already holds it, only the upstream state is cleaned."""
+        key = (ev.source_id or ev.camera_id, ev.plate_id, ev.last_seen_at)
+        if key in self._track_lost_seen:
+            return None
+        self._track_lost_seen[key] = None
+        while len(self._track_lost_seen) > TRACK_LOST_MEMORY:
+            self._track_lost_seen.popitem(last=False)
+
+        gid = self._binding.pop((ev.camera_id, ev.plate_id), None)
+        plate = self.plates.get(gid) if gid else None
+        downstream_tracked = False
+        if plate is not None:
+            plate.seen_by.pop(ev.camera_id, None)
+            downstream_tracked = bool(plate.seen_by)
+            if ev.last_seen_at is not None:
+                plate.last_ts = max(plate.last_ts, ev.last_seen_at)
+            if plate.status in {"tracked", "suspected"}:
+                plate.status = "tracked" if plate.seen_by else "predicted"
+            self._hand_downstream(gid, ev.camera_id)
+        return TrackLost(
+            camera_id=ev.camera_id, source_id=ev.source_id or ev.camera_id,
+            plate_id=ev.plate_id, gid=gid if plate is not None else None,
+            plate_class=ev.plate_class, reason=ev.reason or "unknown",
+            missing_seconds=ev.missing_seconds, last_progress=ev.last_progress,
+            last_seen_at=ev.last_seen_at, downstream_tracked=downstream_tracked,
+        )
 
     def _on_catch(self, ev: PlateEvent, cam) -> None:
         gid = self._binding.pop((ev.camera_id, ev.plate_id), None)

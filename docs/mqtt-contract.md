@@ -38,6 +38,22 @@ The Pi side must conform to this compact event contract.
 
 Optional extra fields are allowed and ignored by fusion.
 
+### `track_lost`
+
+The Pi gave up reconnecting a plate's track mid-view (no `exit`, no `catch`):
+
+```json
+{"event": "track_lost", "plate_id": 17, "class": "red", "color": "#e0564c",
+ "reason": "reconnect_timeout", "missing_seconds": 3.5, "last_progress": 0.42,
+ "last_seen_at": 1796103655.2}
+```
+
+`last_seen_at` is Unix seconds of the last detection. Fusion drops this camera's hold on the
+plate (binding, `seen_by`, suspected mark) and reports a `track_lost` anomaly. It never records
+a crossing, so it cannot become a pickup, a table count or a pickup statistic. The global plate
+stays for the downstream handoff; if downstream already holds it, only the upstream state is
+cleaned. The same `(pi_id/camera_id, plate_id, last_seen_at)` is handled once.
+
 ## `status/<camera_id>` payload (retained)
 
 ```json

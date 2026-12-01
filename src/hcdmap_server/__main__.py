@@ -7,7 +7,7 @@ import logging
 import time
 
 from .config import load
-from .fusion.engine import FusionEngine
+from .fusion.engine import FusionEngine, TrackLost
 from .fusion.pickup import Pickup, detect as detect_pickup
 from .map.model import TrackMap, fetch_current
 from .mqtt.consumer import Consumer, Quarantined
@@ -36,7 +36,9 @@ async def _consume_loop(cfg, consumer: Consumer, engine_ref: dict, sink: Backend
                 msg.handoff_id or "",
             )
             logical_id = engine.map.source_to_camera.get(msg.source_id or msg.camera_id, msg.camera_id)
-            engine.on_event(msg.model_copy(update={"camera_id": logical_id}))
+            lost = engine.on_event(msg.model_copy(update={"camera_id": logical_id}))
+            if lost is not None:
+                sink.submit("anomaly", _track_lost_body(cfg, lost))
         elif isinstance(msg, CameraStatus):
             source_id = msg.source_id or msg.camera_id
             logical_id = engine.map.source_to_camera.get(source_id, msg.camera_id)
@@ -57,6 +59,27 @@ async def _consume_loop(cfg, consumer: Consumer, engine_ref: dict, sink: Backend
                 "event_id": event_id("quarantine", msg.topic, msg.ts),
                 "kind": "bad_payload", "detail": f"{msg.topic}: {msg.reason}",
                 "ts": msg.ts, "severity": "warn"})
+
+
+def _track_lost_body(cfg, lost: TrackLost) -> dict:
+    """「追蹤失聯」: the Pi stopped tracking a plate mid-view. Never a pickup or table count."""
+    where = "下游已接上" if lost.downstream_tracked else "保留給下游交接"
+    return {
+        "event_id": event_id(
+            "track-lost", lost.source_id, lost.plate_id, lost.last_seen_at
+        ),
+        "store_id": cfg.store_id,
+        "kind": "track_lost",
+        "camera_id": lost.source_id,
+        "detail": (
+            f"追蹤失聯 {lost.camera_id} 盤子 #{lost.plate_id}（{lost.plate_class}）"
+            f" gid={lost.gid or '-'} reason={lost.reason}"
+            f" missing={lost.missing_seconds}s last_progress={lost.last_progress}"
+            f" last_seen_at={lost.last_seen_at}；{where}"
+        ),
+        "ts": lost.last_seen_at or time.time(),
+        "severity": "warn",
+    }
 
 
 def _pickup_body(cfg, pickup: Pickup) -> dict:

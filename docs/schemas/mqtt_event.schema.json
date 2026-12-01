@@ -6,9 +6,15 @@
   "required": ["event", "plate_id", "class", "color"],
   "additionalProperties": true,
   "properties": {
-    "event": { "enum": ["entry", "exit", "catch"] },
+    "event": {
+      "enum": ["entry", "update", "exit", "catch", "catch_suspected", "catch_revoked", "track_lost"]
+    },
     "plate_id": { "type": "integer", "minimum": 0 },
     "class": { "type": "string", "minLength": 1 },
-    "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+    "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "reason": { "type": "string" },
+    "missing_seconds": { "type": "number", "minimum": 0 },
+    "last_progress": { "type": "number" },
+    "last_seen_at": { "type": "number", "description": "track_lost: Unix seconds of the last detection" }
   }
 }
