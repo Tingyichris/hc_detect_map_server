@@ -55,6 +55,19 @@ def match_upstream(
     return gid, direct
 
 
+def twin(plates: Iterable[Plate], camera_id: str, ts: float, window_s: float) -> str | None:
+    """The plate that entered this camera within `window_s` of this entry, if any.
+
+    Consecutive real plates are at least ~2.5 s apart; a second entry sooner than that is
+    the same plate under another Pi ID (the Pi split its track), whatever class it reads."""
+    candidates = [
+        (abs(ts - plate.last_entry_at), plate.gid)
+        for plate in plates
+        if plate.last_cam == camera_id and abs(ts - plate.last_entry_at) <= window_s
+    ]
+    return min(candidates)[1] if candidates else None
+
+
 def reacquire(
     plates: Iterable[Plate],
     camera_id: str,

@@ -24,6 +24,9 @@ port = 8001
 match_window_s = 2.0
 # A camera's new `entry` within this many seconds of its `track_lost` (same class) is the same plate.
 reacquire_window_s = 5.0
+# A second `entry` at the same camera within this many seconds of a plate is that plate
+# (real plates are >= ~2.5 s apart on the belt).
+twin_window_s = 1.5
 # Deprecated compatibility key; retained MQTT online/LWT state is authoritative.
 camera_offline_after_s = 30
 # Max tolerated Pi clock skew before events are quarantined.

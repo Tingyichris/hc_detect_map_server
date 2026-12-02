@@ -98,10 +98,10 @@ def test_new_pi_id_before_track_lost_is_merged_when_the_old_track_is_lost():
     engine = _engine()
     engine.on_event(event("cam_a", "entry", 1, "red", 0.0))
     gid = _gid(engine, "cam_a", 1)
-    engine.on_event(event("cam_a", "entry", 2, "red", 1.5))  # Pi lost #1 at 1.2 s
+    engine.on_event(event("cam_a", "entry", 2, "red", 2.0))  # Pi lost #1 at 1.8 s
     assert len(engine.plates) == 2
 
-    engine.on_event(lost("cam_a", 1, "red", 3.5, last_seen_at=1.2))
+    engine.on_event(lost("cam_a", 1, "red", 4.1, last_seen_at=1.8))
 
     assert list(engine.plates) == [gid] and _gid(engine, "cam_a", 2) == gid
     assert engine.plates[gid].held and engine.plates[gid].pending_until == 0.0
@@ -110,8 +110,8 @@ def test_new_pi_id_before_track_lost_is_merged_when_the_old_track_is_lost():
 def test_two_plates_seen_together_are_not_merged_when_the_old_track_is_lost():
     engine = _engine()
     engine.on_event(event("cam_a", "entry", 1, "red", 0.0))
-    engine.on_event(event("cam_a", "entry", 2, "red", 0.5))  # both visible until 2.0 s
-    engine.on_event(lost("cam_a", 1, "red", 4.3, last_seen_at=2.0))
+    engine.on_event(event("cam_a", "entry", 2, "red", 2.5))  # both visible until 4.0 s
+    engine.on_event(lost("cam_a", 1, "red", 6.3, last_seen_at=4.0))
     assert len(engine.plates) == 2
 
 
@@ -126,13 +126,33 @@ def test_a_detection_only_one_camera_saw_is_never_billed():
     assert engine.counters["unconfirmed_departure"] == 1
 
 
+def test_a_second_pi_id_right_after_an_entry_is_the_same_plate():
+    engine = _engine()
+    gid = _confirmed_at_a(engine)
+    upstream_twin = engine.plates[gid]
+    # Another plate from cam_c that a fast duplicate must not steal.
+    engine.on_event(event("cam_c", "entry", 91, "red", -18.0))
+    engine.on_event(event("cam_c", "exit", 91, "red", -15.0))
+
+    engine.on_event(event("cam_a", "entry", 2, "green", 0.4))  # same plate, second Pi ID
+    assert _gid(engine, "cam_a", 2) == gid and engine.counters["twin"] == 1
+    assert len(engine.plates) == 2
+
+    engine.on_event(event("cam_a", "exit", 1, "red", 3.0))
+    assert upstream_twin.held  # still tracked as Pi ID 2
+    engine.on_event(event("cam_a", "exit", 2, "red", 3.4))
+    assert not upstream_twin.held and upstream_twin.left_at == 3.4
+    engine.on_event(event("cam_b", "entry", 7, "red", 10.4))
+    assert _gid(engine, "cam_b", 7) == gid
+
+
 def test_a_duplicate_that_continues_downstream_carries_the_identity():
     engine = _engine()
     gid = _confirmed_at_a(engine)
-    engine.on_event(event("cam_a", "entry", 2, "red", 0.4))  # same plate, second Pi ID
+    engine.on_event(event("cam_a", "entry", 2, "red", 2.0))  # split later than a twin
     engine.on_event(event("cam_a", "exit", 1, "red", 3.0))
-    engine.on_event(event("cam_a", "exit", 2, "red", 3.4))
-    engine.on_event(event("cam_b", "entry", 7, "red", 10.4))  # the duplicate took the handoff
+    engine.on_event(event("cam_a", "exit", 2, "red", 5.0))
+    engine.on_event(event("cam_b", "entry", 7, "red", 12.0))  # the duplicate took the handoff
     duplicate = _gid(engine, "cam_b", 7)
     assert duplicate != gid
 
@@ -209,7 +229,7 @@ def test_a_reused_pi_plate_id_releases_the_old_plate():
     engine = _engine()
     engine.on_event(event("cam_a", "entry", 1, "red", 0.0))
     old = _gid(engine, "cam_a", 1)
-    engine.on_event(event("cam_a", "entry", 1, "green", 100.0))     # Pi restarted
+    engine.on_event(event("cam_a", "entry", 1, "green", 100.0))  # Pi restarted
 
     assert _gid(engine, "cam_a", 1) != old
     assert not engine.plates[old].held and engine.plates[old].plate_class == "red"

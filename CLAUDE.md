@@ -58,6 +58,8 @@ Config: `config/server.toml` (copy `server.example.toml`), overridable by `HCDMA
   next two cameras; it is then billed to that last camera's segment table. Billing needs the
   plate to have been handed over between two cameras (`confirmed`); a same-class orphan that
   appeared at the same pass or downstream is merged instead (split Pi IDs, late arrivals).
+  A second Pi ID entering the same camera within `twin_window_s` (1.5 s) of a plate is that
+  plate (real plates are >= ~2.5 s apart); it never takes an upstream identity.
   See `fusion/engine.py` docstring.
 - **Every event source must be placed on the map.** Events from a `pi/camera` source that no
   map camera uses are ignored (never matched by short camera name).

@@ -42,6 +42,8 @@ class FusionCfg:
     match_window_s: float = 2.0
     # A camera's new Pi ID this soon after its `track_lost` continues the same plate.
     reacquire_window_s: float = 5.0
+    # A second Pi ID entering the same camera this soon after a plate is the same plate.
+    twin_window_s: float = 1.5
     # Deprecated compatibility setting. Retained MQTT session state is authoritative.
     camera_offline_after_s: float = 30.0
     max_clock_skew_s: float = 3.0

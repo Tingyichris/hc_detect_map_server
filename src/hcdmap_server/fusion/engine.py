@@ -42,7 +42,7 @@ class FusionEngine:
         self._gid_counter = itertools.count(1)
         self._binding: dict[tuple[str, int], str] = {}  # (camera_id, Pi plate_id) -> gid
         self._track_lost_seen: OrderedDict[tuple, None] = OrderedDict()
-        # merged / reacquired / skipped_camera / unconfirmed_departure: for logs and replay.
+        # merged / reacquired / twin / skipped_camera / unconfirmed_departure: logs and replay.
         self.counters: Counter[str] = Counter()
 
     @staticmethod
@@ -129,6 +129,13 @@ class FusionEngine:
         if stale is not None:
             # The Pi restarted and reused this Plate ID: the old track ended unreported.
             self._release(ev.model_copy(update={"plate_class": stale.plate_class}), "exit")
+        twin = matching.twin(self.plates.values(), cam.id, ev.ts, self.cfg.fusion.twin_window_s)
+        if twin is not None:
+            # A second Pi ID for the plate that just entered: physically no two plates are
+            # this close, so it must not take another plate's identity from upstream.
+            self._binding[(cam.id, ev.plate_id)] = twin
+            self.counters["twin"] += 1
+            return
         gid = self._match_upstream(cam.id, ev.plate_class, ev.ts)
         if gid is None:
             gid = matching.reacquire(
@@ -222,9 +229,20 @@ class FusionEngine:
         plate = self.plates.get(self._binding.pop((ev.camera_id, ev.plate_id), ""))
         if plate is None:
             return None
-        plate.seen_by.pop(ev.camera_id, None)
         plate.last_ts = max(plate.last_ts, ev.ts)
-        if plate.plate_class == UNKNOWN_CLASS:      # matching uses the class read at entry
+        twin = next(
+            (
+                key
+                for key, gid in self._binding.items()
+                if gid == plate.gid and key[0] == ev.camera_id
+            ),
+            None,
+        )
+        if twin is not None:  # the camera still tracks this plate under its other Pi ID
+            plate.seen_by[ev.camera_id] = (twin[1], ev.ts)
+            return plate
+        plate.seen_by.pop(ev.camera_id, None)
+        if plate.plate_class == UNKNOWN_CLASS:  # matching uses the class read at entry
             self._set_class(plate, ev)
         if plate.last_cam == ev.camera_id:
             plate.left_at, plate.left_by = ev.ts, left_by
