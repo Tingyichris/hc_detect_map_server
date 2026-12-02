@@ -35,6 +35,8 @@ class Plate:
     motion_started_at: float = 0.0
     motion_duration_s: float = 1.0
     pending_until: float = 0.0
+    motion_held: bool = False
+    motion_entry_at: float = 0.0
 
 
 @dataclass(slots=True, frozen=True)
@@ -197,7 +199,7 @@ class FusionEngine:
         # Preserve the position already shown when an out-of-order camera
         # event advances the same plate to the next segment.  Restarting from
         # the segment boundary makes the frontend visibly pause and jump.
-        if plate.motion_started_at > 0 and now >= plate.motion_started_at:
+        if not plate.motion_held and plate.motion_started_at > 0 and now >= plate.motion_started_at:
             elapsed = now - plate.motion_started_at
             progress = min(1.0, max(0.0, elapsed / max(0.5, plate.motion_duration_s)))
             old_gap = self.map.geom.forward_gap(plate.motion_start_s, plate.motion_target_s)
@@ -211,6 +213,15 @@ class FusionEngine:
         plate.motion_duration_s = max(
             0.5, duration_s if duration_s is not None else loop_seconds * gap
         )
+        plate.motion_held = False
+
+    def _start_camera_motion(self, plate: Plate, cam, entry_at: float) -> None:
+        plate.motion_entry_at = entry_at
+        held = bool(plate.pending_until) or cam.turn_point_s is not None
+        if held:
+            plate.motion_held = True
+        self._start_motion(plate, *cam.span, entry_at, self._camera_motion_duration(cam.id))
+        plate.motion_held = held
 
     def _camera_motion_duration(self, camera_id: str) -> float | None:
         downstream = self._next_camera(camera_id)
@@ -249,10 +260,7 @@ class FusionEngine:
             plate.plate_class = ev.plate_class
             plate.seen_by[ev.camera_id] = (ev.plate_id, ev.ts)
             self._binding[(ev.camera_id, ev.plate_id)] = gid
-            self._start_motion(
-                plate, cam.span[0], cam.span[1], ev.ts,
-                self._camera_motion_duration(cam.id),
-            )
+            self._start_camera_motion(plate, cam, ev.ts)
             return
         upstream_id = self._upstream_camera(cam.id)
         candidates: list[tuple[float, int, str]] = []
@@ -273,9 +281,8 @@ class FusionEngine:
                 # The travel model is checkpoint-entry to checkpoint-entry. `last_ts`
                 # is overwritten by the upstream exit event, so using it here turns a
                 # valid multi-second trip into a near-zero trip and creates a duplicate
-                # gid at the downstream camera. `motion_started_at` remains the entry
-                # timestamp for the segment currently being traversed.
-                travel_s = ev.ts - plate.motion_started_at
+                # gid at the downstream camera. Keep entry time separate from animation.
+                travel_s = ev.ts - plate.motion_entry_at
                 if plate.plate_class != ev.plate_class or not lo <= travel_s <= hi:
                     continue
                 candidates.append((abs(travel_s - estimator.estimate()), order, candidate))
@@ -295,10 +302,7 @@ class FusionEngine:
             self._binding[(ev.camera_id, ev.plate_id)] = gid
             if ev.handoff_id:
                 self._handoff_bindings[ev.handoff_id] = gid
-            self._start_motion(
-                plate, cam.span[0], cam.span[1], ev.ts,
-                self._camera_motion_duration(cam.id),
-            )
+            self._start_camera_motion(plate, cam, ev.ts)
             return
 
         gid = self._new_gid()
@@ -314,10 +318,7 @@ class FusionEngine:
                       color=ev.color, seen_by={ev.camera_id: (ev.plate_id, ev.ts)},
                       pending_until=pending_until)
         self.plates[gid] = plate
-        self._start_motion(
-            plate, cam.span[0], cam.span[1], ev.ts,
-            self._camera_motion_duration(cam.id),
-        )
+        self._start_camera_motion(plate, cam, ev.ts)
         self._binding[(ev.camera_id, ev.plate_id)] = gid
         if ev.handoff_id:
             self._handoff_bindings[ev.handoff_id] = gid
@@ -352,6 +353,12 @@ class FusionEngine:
 
         if not p.seen_by:
             p.status = "predicted"
+        downstream = self._next_camera(cam.id)
+        if cam.turn_point_s is not None and downstream is not None and not p.seen_by:
+            duration = self._camera_motion_duration(cam.id)
+            remaining = max(0.5, duration - (ev.ts - p.motion_entry_at))
+            p.pending_until = 0.0
+            self._start_motion(p, *cam.span, ev.ts, remaining)
         self._hand_downstream(gid, cam.id)
 
     def _hand_downstream(self, gid: str, camera_id: str) -> None:
@@ -362,9 +369,6 @@ class FusionEngine:
         if downstream is None or downstream in p.seen_by:
             # Already acquired downstream; queueing it again would leave a stale handoff.
             return
-        # Entry already started interpolation across the current camera-to-camera segment.
-        # Exit only means the plate is no longer directly observed; snapping it to span[1]
-        # here made it jump prematurely to the next checkpoint and appear to stop halfway.
         unmatched = self._unmatched_entries.setdefault(downstream, [])
         # A fast downstream entry can arrive before this upstream exit. In that
         # ordering the downstream side has already created a provisional gid.
@@ -378,7 +382,9 @@ class FusionEngine:
             if candidate == gid or candidate not in self.plates:
                 continue
             late_plate = self.plates[candidate]
-            travel_s = late_plate.motion_started_at - p.motion_started_at
+            if downstream not in late_plate.seen_by:
+                continue
+            travel_s = late_plate.motion_entry_at - p.motion_entry_at
             if late_plate.plate_class != p.plate_class or not lo <= travel_s <= hi:
                 continue
             late_candidates.append(
@@ -395,10 +401,9 @@ class FusionEngine:
             p.last_ts = max(p.last_ts, late.last_ts)
             p.status = "tracked"
             p.color = late.color
-            p.motion_start_s = late.motion_start_s
-            p.motion_target_s = late.motion_target_s
-            p.motion_started_at = late.motion_started_at
-            p.motion_duration_s = late.motion_duration_s
+            p.pending_until = 0.0
+            p.motion_held = True
+            self._start_camera_motion(p, self.map.cameras[downstream], late.motion_entry_at)
         elif gid not in self._handoffs.setdefault(downstream, []):
             self._handoffs[downstream].append(gid)
 
@@ -508,6 +513,8 @@ class FusionEngine:
                 continue
             if plate.pending_until and now >= plate.pending_until:
                 plate.pending_until = 0.0
+            if plate.motion_held:
+                continue
             progress = min(
                 1.0,
                 max(0.0, (now - plate.motion_started_at) / plate.motion_duration_s),

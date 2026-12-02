@@ -17,6 +17,7 @@ def test_prediction_expires_visually_and_late_handoff_keeps_gid(terminal_event):
     gid = engine._binding[("cam_a", 1)]
     plate = engine.plates[gid]
     plate.pending_until = 0.0  # Exercise a plate already visible after an earlier handoff.
+    plate.motion_held = False
     engine.on_event(event("cam_a", terminal_event, 1, "red", 11, handoff_id))
 
     grace = cfg.fusion.match_window_s
@@ -29,3 +30,36 @@ def test_prediction_expires_visually_and_late_handoff_keeps_gid(terminal_event):
     engine.on_event(event("cam_b", "entry", 2, "red", now, handoff_id))
     assert engine._binding[("cam_b", 2)] == gid
     assert is_plate_visible(engine.plates[gid], now, grace)
+
+
+def test_unmatched_entry_reveals_at_camera_after_waiting():
+    engine = FusionEngine(Config(), _map())
+    engine.on_event(event("cam_a", "entry", 1, "red", 10))
+    plate = next(iter(engine.plates.values()))
+    deadline = plate.pending_until
+    engine.tick(deadline)
+    assert plate.s == engine.map.cameras["cam_a"].span[0]
+    assert is_plate_visible(plate, deadline, 2)
+
+
+@pytest.mark.parametrize("terminal", ["exit", "track_lost"])
+def test_turn_motion_requires_exit_and_preserves_gid(terminal):
+    track_map = _map()
+    cam = track_map.cameras["cam_a"]
+    cam.turn_point_s = 0.25
+    engine = FusionEngine(Config(), track_map)
+    engine.on_event(event("cam_a", "entry", 1, "red", 10))
+    gid = engine._binding[("cam_a", 1)]
+    plate = engine.plates[gid]
+    engine.tick(10.5)
+    assert plate.s == cam.span[0]
+    engine.on_event(event("cam_a", terminal, 1, "red", 11))
+    engine.tick(11.5)
+    if terminal == "track_lost":
+        assert plate.s == cam.span[0]
+        assert not is_plate_visible(plate, 11.5, 2)
+    else:
+        assert plate.s != cam.span[0]
+        assert is_plate_visible(plate, 11.5, 2)
+    engine.on_event(event("cam_b", "entry", 2, "red", 12))
+    assert engine._binding[("cam_b", 2)] == gid
