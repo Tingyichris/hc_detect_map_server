@@ -42,8 +42,11 @@ def test_unmatched_entry_reveals_at_camera_after_waiting():
     assert is_plate_visible(plate, deadline, 2)
 
 
-@pytest.mark.parametrize("terminal", ["exit", "track_lost"])
-def test_turn_motion_requires_exit_and_preserves_gid(terminal):
+@pytest.mark.parametrize(
+    ("terminal", "event_time"),
+    [("exit", 10.25), ("exit", 11.25), ("track_lost", 11.25)],
+)
+def test_turn_motion_keeps_speed_and_gid(terminal, event_time):
     track_map = _map()
     cam = track_map.cameras["cam_a"]
     cam.turn_point_s = 0.25
@@ -51,15 +54,20 @@ def test_turn_motion_requires_exit_and_preserves_gid(terminal):
     engine.on_event(event("cam_a", "entry", 1, "red", 10))
     gid = engine._binding[("cam_a", 1)]
     plate = engine.plates[gid]
-    engine.tick(10.5)
-    assert plate.s == cam.span[0]
-    engine.on_event(event("cam_a", terminal, 1, "red", 11))
-    engine.tick(11.5)
+    plate.pending_until = 0.0
+    plate.motion_held = False  # Model a confirmed arrival from the previous camera.
+    speed = (cam.span[1] - cam.span[0]) / plate.motion_duration_s
+    engine.tick(event_time)
+    start = min(cam.turn_point_s, cam.span[0] + (event_time - 10) * speed)
+    assert plate.s == pytest.approx(start)
+    engine.on_event(event("cam_a", terminal, 1, "red", event_time))
+    later = event_time + 0.5
+    engine.tick(later)
     if terminal == "track_lost":
-        assert plate.s == cam.span[0]
-        assert not is_plate_visible(plate, 11.5, 2)
+        assert plate.s == cam.turn_point_s
+        assert not is_plate_visible(plate, later, 2)
     else:
-        assert plate.s != cam.span[0]
-        assert is_plate_visible(plate, 11.5, 2)
+        assert plate.s == pytest.approx(start + 0.5 * speed)
+        assert is_plate_visible(plate, later, 2)
     engine.on_event(event("cam_b", "entry", 2, "red", 12))
     assert engine._binding[("cam_b", 2)] == gid

@@ -37,6 +37,7 @@ class Plate:
     pending_until: float = 0.0
     motion_held: bool = False
     motion_entry_at: float = 0.0
+    turn_progress: float | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -201,7 +202,10 @@ class FusionEngine:
         # the segment boundary makes the frontend visibly pause and jump.
         if not plate.motion_held and plate.motion_started_at > 0 and now >= plate.motion_started_at:
             elapsed = now - plate.motion_started_at
-            progress = min(1.0, max(0.0, elapsed / max(0.5, plate.motion_duration_s)))
+            progress = min(
+                plate.turn_progress if plate.turn_progress is not None else 1.0,
+                max(0.0, elapsed / plate.motion_duration_s),
+            )
             old_gap = self.map.geom.forward_gap(plate.motion_start_s, plate.motion_target_s)
             start_s = (plate.motion_start_s + old_gap * progress) % 1.0
         gap = self.map.geom.forward_gap(start_s, target_s)
@@ -214,14 +218,21 @@ class FusionEngine:
             0.5, duration_s if duration_s is not None else loop_seconds * gap
         )
         plate.motion_held = False
+        plate.turn_progress = None
 
     def _start_camera_motion(self, plate: Plate, cam, entry_at: float) -> None:
         plate.motion_entry_at = entry_at
-        held = bool(plate.pending_until) or cam.turn_point_s is not None
+        held = bool(plate.pending_until)
         if held:
             plate.motion_held = True
         self._start_motion(plate, *cam.span, entry_at, self._camera_motion_duration(cam.id))
         plate.motion_held = held
+        if cam.turn_point_s is not None:
+            start, end = cam.span
+            gap = self.map.geom.forward_gap(start, end)
+            if gap > 0:
+                to_turn = self.map.geom.forward_gap(start, cam.turn_point_s)
+                plate.turn_progress = min(1.0, to_turn / gap)
 
     def _camera_motion_duration(self, camera_id: str) -> float | None:
         downstream = self._next_camera(camera_id)
@@ -355,10 +366,14 @@ class FusionEngine:
             p.status = "predicted"
         downstream = self._next_camera(cam.id)
         if cam.turn_point_s is not None and downstream is not None and not p.seen_by:
-            duration = self._camera_motion_duration(cam.id)
-            remaining = max(0.5, duration - (ev.ts - p.motion_entry_at))
             p.pending_until = 0.0
-            self._start_motion(p, *cam.span, ev.ts, remaining)
+            if p.motion_held:
+                p.motion_started_at = ev.ts
+            elif p.turn_progress is not None:
+                turn_at = p.motion_started_at + p.turn_progress * p.motion_duration_s
+                p.motion_started_at += max(0.0, ev.ts - turn_at)
+            p.motion_held = False
+            p.turn_progress = None
         self._hand_downstream(gid, cam.id)
 
     def _hand_downstream(self, gid: str, camera_id: str) -> None:
@@ -516,7 +531,7 @@ class FusionEngine:
             if plate.motion_held:
                 continue
             progress = min(
-                1.0,
+                plate.turn_progress if plate.turn_progress is not None else 1.0,
                 max(0.0, (now - plate.motion_started_at) / plate.motion_duration_s),
             )
             gap = self.map.geom.forward_gap(plate.motion_start_s, plate.motion_target_s)
