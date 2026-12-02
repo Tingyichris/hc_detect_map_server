@@ -1,6 +1,6 @@
 """Live-map visibility rules, independent of handoff retention."""
 
-from .engine import Plate
+from .plate import Plate
 
 
 def is_plate_visible(plate: Plate, now: float, arrival_grace_s: float) -> bool:

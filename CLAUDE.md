@@ -37,10 +37,12 @@ Config: `config/server.toml` (copy `server.example.toml`), overridable by `HCDMA
 | `mqtt/consumer.py` | subscribe `sushi/<store>/#`, validate, drop-detect via `seq`, quarantine bad payloads / large clock skew. |
 | `map/model.py` | typed map (`Track`, `Camera`, `Segment`); load from `GET backend/api/maps/current`; hot-reload on `config/map`. |
 | `map/geometry.py` | polyline → arc-length `s`; project pixel → `s`; loop distance with wrap; segments from counting lines. **Pure, unit-tested.** |
-| `fusion/travel_time.py` | online per-segment travel-time estimator (median of recent matched Δt). Replaces belt speed; seeded from `approx_loop_seconds`. |
-| `fusion/checkpoints.py` | per counting-line crossing log + FIFO sequence alignment between adjacent lines. |
-| `fusion/engine.py` | global plate list (`gid`), overlap binding, re-acquire hysteresis, position fusion. |
-| `fusion/pickup.py` | overdue crossing → disappearance → table attribution (`offbelt_confirmed` / `conservation` / `occluded_suspect`). |
+| `fusion/travel_time.py` | online per-segment travel-time estimator (median of recent matched entry-to-entry Δt). Replaces belt speed; seeded from `approx_loop_seconds`. |
+| `fusion/plate.py` | `Plate`: one identity (`gid`), which camera holds / last held it, `confirmed`, dashboard motion. |
+| `fusion/matching.py` | pure candidate selection: upstream handoff (incl. skipping one blind camera), same-camera re-acquire, orphan merge. |
+| `fusion/engine.py` | applies camera events to plates; `tick` decides overdue plates → `Departure`. |
+| `fusion/pickup.py` | `Departure` → table attribution (`offbelt_confirmed` / `conservation` / `occluded_suspect`). |
+| `sim/replay.py` | replay a recorded MQTT capture through fusion (`python -m hcdmap_server.sim.replay`). |
 | `fusion/coldstart.py` | inventory plates already on the belt over one loop; counts `estimated` until done. |
 | `track/state.py` | `TrackState`: plates, per-table tallies, integrity. Snapshot-serialisable. |
 | `state/snapshot.py` | periodic local snapshot + restore (survives backend downtime). |
@@ -51,9 +53,14 @@ Config: `config/server.toml` (copy `server.example.toml`), overridable by `HCDMA
 
 - **1D track coordinate `s`** is derived from the map's clicked polyline; never hand-authored.
 - **No belt-speed input.** Per-segment travel time is learned online from matched plates.
-- **Pickup detection is upstream/downstream conservation, not the table's own camera** — it
-  survives a camera being covered. The table's camera only refines attribution and provides
-  `exit_side=offbelt` confirmation. See `docs/` and `fusion/pickup.py` docstring.
+- **One identity drives both the map and the bill.** Each `gid` knows the furthest camera
+  that entered it. A plate is decided only when no camera holds it and it is overdue at the
+  next two cameras; it is then billed to that last camera's segment table. Billing needs the
+  plate to have been handed over between two cameras (`confirmed`); a same-class orphan that
+  appeared at the same pass or downstream is merged instead (split Pi IDs, late arrivals).
+  See `fusion/engine.py` docstring.
+- **Every event source must be placed on the map.** Events from a `pi/camera` source that no
+  map camera uses are ignored (never matched by short camera name).
 - **`server → backend` is a one-way idempotent feed.** `event_id` = uuid5 of stable fields;
   backend upserts. Local retry queue; pickups are never dropped.
 - **Camera roles:** `table` (has `table_id`, billable) or `source` (kitchen output — injection
@@ -62,7 +69,7 @@ Config: `config/server.toml` (copy `server.example.toml`), overridable by `HCDMA
 ## Invariants
 
 - `track_id` is per-camera; only `gid` crosses cameras.
-- A `gid` crosses each counting line at most once.
+- Travel times are entry-to-entry (`exit` / `track_lost` arrive after the Pi's delay).
 - Never block the MQTT consume loop on backend I/O — `sink` is fire-and-queue.
 - All timestamps are epoch seconds; base matching tolerance ~1.5–2 s; hosts run NTP.
 

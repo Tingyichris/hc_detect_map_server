@@ -26,7 +26,6 @@ class PlateEvent(BaseModel):
     plate_id: int = Field(ge=0)
     plate_class: str = Field(alias="class")
     color: str = "#8892a6"
-    handoff_id: str | None = None
     role: str | None = None
     status: str | None = None
     color_source: str | None = None

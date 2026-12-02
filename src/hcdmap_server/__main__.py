@@ -7,8 +7,10 @@ import logging
 import time
 
 from .config import load
-from .fusion.engine import FusionEngine, TrackLost
-from .fusion.pickup import Pickup, detect as detect_pickup
+from .fusion.engine import FusionEngine
+from .fusion.pickup import Pickup
+from .fusion.pickup import detect as detect_pickup
+from .fusion.results import TrackLost
 from .fusion.visibility import is_plate_visible
 from .map.model import TrackMap, fetch_current
 from .mqtt.consumer import Consumer, Quarantined
@@ -28,21 +30,25 @@ async def _consume_loop(cfg, consumer: Consumer, engine_ref: dict, sink: Backend
         engine: FusionEngine = engine_ref["engine"]
         if isinstance(msg, PlateEvent):
             log.info(
-                "plate event source=%s camera=%s plate_id=%s event=%s ts=%.3f handoff_id=%s",
+                "plate event source=%s camera=%s plate_id=%s event=%s ts=%.3f class=%s",
                 msg.source_id or "",
                 msg.camera_id,
                 msg.plate_id,
                 msg.event,
                 msg.ts,
-                msg.handoff_id or "",
+                msg.plate_class,
             )
-            logical_id = engine.map.source_to_camera.get(msg.source_id or msg.camera_id, msg.camera_id)
+            logical_id = _logical_camera(engine, msg.source_id or msg.camera_id)
+            if logical_id is None:
+                continue
             lost = engine.on_event(msg.model_copy(update={"camera_id": logical_id}))
             if lost is not None:
                 sink.submit("anomaly", _track_lost_body(cfg, lost))
         elif isinstance(msg, CameraStatus):
             source_id = msg.source_id or msg.camera_id
-            logical_id = engine.map.source_to_camera.get(source_id, msg.camera_id)
+            logical_id = _logical_camera(engine, source_id)
+            if logical_id is None:
+                continue
             camera_states[logical_id] = msg.state
             engine_ref["camera_states"] = camera_states
             await hub.broadcast({"type": "camera_status", "camera_id": logical_id,
@@ -60,6 +66,20 @@ async def _consume_loop(cfg, consumer: Consumer, engine_ref: dict, sink: Backend
                 "event_id": event_id("quarantine", msg.topic, msg.ts),
                 "kind": "bad_payload", "detail": f"{msg.topic}: {msg.reason}",
                 "ts": msg.ts, "severity": "warn"})
+
+
+_unmapped_logged: set[str] = set()
+
+
+def _logical_camera(engine: FusionEngine, source_id: str) -> str | None:
+    """The map camera fed by this physical source. A source that is not placed on the map is
+    ignored: falling back to its bare topic name (e.g. "cam-4") would feed another Pi's
+    camera with the same short name."""
+    logical_id = engine.map.source_to_camera.get(source_id)
+    if logical_id is None and source_id not in _unmapped_logged:
+        _unmapped_logged.add(source_id)
+        log.warning("ignoring source %s: not placed on map v%d", source_id, engine.map.version)
+    return logical_id
 
 
 def _track_lost_body(cfg, lost: TrackLost) -> dict:
@@ -127,21 +147,12 @@ async def _tick_loop(cfg, engine_ref: dict, sink: BackendSink, hub: Hub):
         now = time.time()
         engine: FusionEngine = engine_ref["engine"]
         camera_states = engine_ref.get("camera_states", {})
-        overdue = engine.tick(now)
-
-        for uc in overdue:
+        for departure in engine.tick(now):
             pickup = detect_pickup(
-                uc,
-                engine.map,
-                camera_states=camera_states,
-                offbelt_gids=engine.offbelt_gids,
-                coldstart_done=False,
+                departure, engine.map, camera_states=camera_states, coldstart_done=False,
             )
             if pickup is None:
                 continue
-            # A catch or an overdue unmatched crossing is now a confirmed removal. Keep the
-            # backend/table event and the live map inventory in the same state.
-            engine.mark_pickup_emitted(pickup.gid)
             body = _pickup_body(cfg, pickup)
             sink.submit("pickup", body)
             await hub.broadcast(
