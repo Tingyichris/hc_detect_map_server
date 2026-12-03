@@ -8,7 +8,7 @@ import time
 
 from .config import load
 from .fusion.engine import FusionEngine
-from .fusion.pickup import Pickup
+from .fusion.pickup import Pickup, decision_record
 from .fusion.pickup import detect as detect_pickup
 from .fusion.results import TrackLost
 from .fusion.visibility import is_plate_visible
@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 # Live positions are lightweight and need to reach the dashboard while a plate is
 # still near the camera. 500 ms made the UI visibly trail fast conveyor motion.
 TICK_S = 0.1
+TRACE_FLUSH_S = 1.0
+TRACE_BATCH = 500
 
 
 async def _consume_loop(cfg, consumer: Consumer, engine_ref: dict, sink: BackendSink, hub: Hub):
@@ -142,7 +144,21 @@ def _occlusion_anomaly_body(cfg, pickup: Pickup) -> dict:
     }
 
 
+def _ship_trace(cfg, engine: FusionEngine, sink: BackendSink) -> None:
+    """Send the engine's recent decisions to the backend system log, in batches."""
+    while engine.trace:
+        items = [engine.trace.popleft() for _ in range(min(TRACE_BATCH, len(engine.trace)))]
+        first = items[0]
+        sink.submit("fusion_trace", {
+            "event_id": event_id("fusion-trace", first["ts"], first["kind"], first["gid"],
+                                 first["camera_id"], len(items)),
+            "store_id": cfg.store_id,
+            "items": items,
+        })
+
+
 async def _tick_loop(cfg, engine_ref: dict, sink: BackendSink, hub: Hub):
+    shipped_at = 0.0
     while True:
         now = time.time()
         engine: FusionEngine = engine_ref["engine"]
@@ -151,6 +167,7 @@ async def _tick_loop(cfg, engine_ref: dict, sink: BackendSink, hub: Hub):
             pickup = detect_pickup(
                 departure, engine.map, camera_states=camera_states, coldstart_done=False,
             )
+            engine.trace.append(decision_record(departure, pickup, engine.map))
             if pickup is None:
                 continue
             body = _pickup_body(cfg, pickup)
@@ -186,6 +203,9 @@ async def _tick_loop(cfg, engine_ref: dict, sink: BackendSink, hub: Hub):
                              "loop_seconds_est": round(engine.travel.loop_seconds_estimate(), 1),
                              "ts": now})
 
+        if now - shipped_at >= TRACE_FLUSH_S:
+            _ship_trace(cfg, engine, sink)
+            shipped_at = now
         await asyncio.sleep(TICK_S)
 
 

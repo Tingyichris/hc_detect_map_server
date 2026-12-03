@@ -78,3 +78,34 @@ def detect(
         kitchen_removal=up_cam.role == "source",
         integrity=integrity,
     )
+
+
+def decision_record(departure: Departure, pickup: Pickup | None, track_map: TrackMap) -> dict:
+    """The fusion-trace entry for a decided plate: billed to which table, or why not."""
+    record = {
+        "ts": departure.left_at,
+        "kind": "decided",
+        "gid": departure.gid,
+        "camera_id": departure.camera_id,
+        "next_camera": departure.next_camera_id,
+        "class": departure.plate_class,
+        "left_by": departure.left_by,
+        "confirmed": departure.confirmed,
+    }
+    if pickup is not None:
+        return {**record, "billed": True, "table_id": pickup.table_id, "method": pickup.method}
+    seg = next(
+        (
+            s
+            for s in track_map.segments
+            if (s.upstream_id, s.downstream_id) == (departure.camera_id, departure.next_camera_id)
+        ),
+        None,
+    )
+    if seg is not None and seg.handoff_only:
+        reason = "turn"
+    elif not departure.confirmed and departure.left_by != "catch":
+        reason = "unconfirmed"
+    else:
+        reason = "no_table"
+    return {**record, "billed": False, "reason": reason}

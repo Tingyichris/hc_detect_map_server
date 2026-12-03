@@ -28,7 +28,7 @@ _ROUTES = {
     "pickup": "/api/ingest/pickups",
     "anomaly": "/api/ingest/anomalies",
     "camera_status": "/api/ingest/camera-status",
-    "crossings": "/api/ingest/checkpoint-crossings",
+    "fusion_trace": "/api/ingest/fusion-trace",
 }
 
 

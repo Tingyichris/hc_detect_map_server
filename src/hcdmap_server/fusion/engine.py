@@ -9,13 +9,17 @@ A plate is decided once no camera holds it and it is overdue at the next two cam
 orphan of the same class that appeared at its camera during the same pass, or downstream
 after it, is the same plate under another Pi ID: it is merged and nothing is billed.
 Otherwise `tick` returns a `Departure`: the plate left after the last camera that had it.
+
+Every decision is appended to `trace` (drained by the main loop into the system log) so a
+pickup can be explained afterwards: which Pi IDs became which gid, and why.
 """
 
 from __future__ import annotations
 
 import itertools
 import logging
-from collections import Counter, OrderedDict
+import time
+from collections import Counter, OrderedDict, deque
 
 from ..config import Config
 from ..map.model import TrackMap
@@ -28,6 +32,7 @@ from .travel_time import TravelTimeModel
 
 log = logging.getLogger(__name__)
 TRACK_LOST_MEMORY = 4096
+TRACE_MEMORY = 20000  # decisions waiting for the main loop to ship them
 # A new Pi ID that starts at most this long before the old one's last detection is a new
 # track of the same plate (Pi and server clocks differ by network latency only).
 FRAGMENT_CLOCK_SLACK_S = 0.5
@@ -44,6 +49,20 @@ class FusionEngine:
         self._track_lost_seen: OrderedDict[tuple, None] = OrderedDict()
         # merged / reacquired / twin / skipped_camera / unconfirmed_departure: logs and replay.
         self.counters: Counter[str] = Counter()
+        self.trace: deque[dict] = deque(maxlen=TRACE_MEMORY)
+        self.record(
+            "restart", None, None, time.time(), reason="start", map_version=track_map.version
+        )
+
+    def record(
+        self, kind: str, gid: str | None, camera_id: str | None, ts: float, **detail
+    ) -> None:
+        """One fusion decision for the system log (see backend `logs/fusion.py`)."""
+        self.trace.append({"ts": ts, "kind": kind, "gid": gid, "camera_id": camera_id, **detail})
+
+    @staticmethod
+    def _seen(ev: PlateEvent) -> dict:
+        return {"source": ev.source_id or "", "plate_id": ev.plate_id, "class": ev.plate_class}
 
     @staticmethod
     def _seeded_travel(track_map: TrackMap) -> TravelTimeModel:
@@ -62,6 +81,7 @@ class FusionEngine:
         self.plates.clear()
         self._binding.clear()
         self._track_lost_seen.clear()
+        self.record("restart", None, None, time.time(), reason="reset")
 
     def update_map(self, track_map: TrackMap) -> None:
         """Hot-reload map geometry without discarding live plate identity/state."""
@@ -69,6 +89,7 @@ class FusionEngine:
         travel = self._seeded_travel(track_map)
         travel.restore({k: v for k, v in self.travel.snapshot().items() if k in edges})
         self.map, self.travel = track_map, travel
+        self.record("restart", None, None, time.time(), reason="map", map_version=track_map.version)
         cameras = set(track_map.cameras)
         self._binding = {
             k: g for k, g in self._binding.items() if k[0] in cameras and g in self.plates
@@ -135,13 +156,18 @@ class FusionEngine:
             # this close, so it must not take another plate's identity from upstream.
             self._binding[(cam.id, ev.plate_id)] = twin
             self.counters["twin"] += 1
+            gap_s = round(ev.ts - self.plates[twin].last_entry_at, 2)
+            self.record("twin", twin, cam.id, ev.ts, gap_s=gap_s, **self._seen(ev))
             return
-        gid = self._match_upstream(cam.id, ev.plate_class, ev.ts)
+        gid = self._match_upstream(ev, cam.id)
         if gid is None:
             gid = matching.reacquire(
                 self.plates.values(), cam.id, ev, self.cfg.fusion.reacquire_window_s
             )
-            self.counters["reacquired"] += gid is not None
+            if gid is not None:
+                self.counters["reacquired"] += 1
+                gap_s = round(ev.ts - (self.plates[gid].left_at or ev.ts), 2)
+                self.record("reacquire", gid, cam.id, ev.ts, gap_s=gap_s, **self._seen(ev))
         if gid is not None:
             self._arrive(self.plates[gid], cam, ev)
             return
@@ -169,11 +195,12 @@ class FusionEngine:
         )
         self.plates[gid] = plate
         self._binding[(cam.id, ev.plate_id)] = gid
+        self.record("new", gid, cam.id, ev.ts, **self._seen(ev))
         start_camera_motion(
             plate, self.map.geom, cam.span, cam.turn_point_s, ev.ts, self._motion_seconds(cam.id)
         )
 
-    def _match_upstream(self, camera_id: str, plate_class: str, ts: float) -> str | None:
+    def _match_upstream(self, ev: PlateEvent, camera_id: str) -> str | None:
         upstream = self._upstream_camera(camera_id)
         if upstream is None:
             return None
@@ -182,16 +209,23 @@ class FusionEngine:
         legs = [(upstream, camera_id)] + ([(skip, upstream)] if skip is not None else [])
         windows = [(*self._window(a, b), self.travel.get(a, b).estimate()) for a, b in legs]
         match = matching.match_upstream(
-            self.plates.values(), camera_id, plate_class, ts, upstream, skip, windows
+            self.plates.values(), camera_id, ev.plate_class, ev.ts, upstream, skip, windows
         )
         if match is None:
             return None
         gid, direct = match
         plate = self.plates[gid]
+        travel_s = ev.ts - plate.last_entry_at
+        expected_s = windows[0][2] + (0.0 if direct else windows[1][2])
         if direct:
-            self.travel.get(upstream, camera_id).observe(ts - plate.last_entry_at)
+            self.travel.get(upstream, camera_id).observe(travel_s)
         else:
             self.counters["skipped_camera"] += 1
+        self.record(
+            "handoff", gid, camera_id, ev.ts, from_camera=plate.last_cam,
+            skipped=None if direct else upstream, travel_s=round(travel_s, 2),
+            expected_s=round(expected_s, 2), **self._seen(ev),
+        )
         plate.confirmed = True
         return gid
 
@@ -213,9 +247,15 @@ class FusionEngine:
                 self._motion_seconds(cam.id),
             )
 
-    @staticmethod
-    def _set_class(plate: Plate, ev: PlateEvent) -> None:
+    def _set_class(self, plate: Plate, ev: PlateEvent) -> None:
         if ev.plate_class != UNKNOWN_CLASS or plate.plate_class == UNKNOWN_CLASS:
+            if UNKNOWN_CLASS not in (plate.plate_class, ev.plate_class) and (
+                plate.plate_class != ev.plate_class
+            ):
+                self.record(
+                    "class_changed", plate.gid, ev.camera_id, ev.ts,
+                    from_class=plate.plate_class, **self._seen(ev),
+                )
             plate.plate_class, plate.color = ev.plate_class, ev.color
 
     def _motion_seconds(self, camera_id: str) -> float:
@@ -246,6 +286,13 @@ class FusionEngine:
             self._set_class(plate, ev)
         if plate.last_cam == ev.camera_id:
             plate.left_at, plate.left_by = ev.ts, left_by
+            nxt = self._next_camera(plate.last_cam)
+            waiting_for = [c for c in (nxt, self._next_camera(nxt)) if c and c != plate.last_cam]
+            self.record(
+                "left", plate.gid, ev.camera_id, ev.ts, left_by=left_by,
+                waiting_for=waiting_for, wait_s=round(self._deadline(plate) - ev.ts, 1),
+                **self._seen(ev),
+            )
         if not plate.held and plate.status in ("tracked", "suspected"):
             plate.status = "predicted"
         return plate
@@ -287,16 +334,22 @@ class FusionEngine:
         """After `track_lost`, an orphan this camera started once the old track went unseen is
         the same plate under a new Pi ID. One that started earlier coexisted: another plate."""
         return plate.left_by == "track_lost" and self._claim_orphan(
-            plate, {plate.last_cam}, plate.lost_seen_at - FRAGMENT_CLOCK_SLACK_S, until
+            plate, {plate.last_cam}, plate.lost_seen_at - FRAGMENT_CLOCK_SLACK_S, until, "fragment"
         )
 
-    def _claim_orphan(self, plate: Plate, cameras: set[str], since: float, until: float) -> bool:
+    def _claim_orphan(
+        self, plate: Plate, cameras: set[str], since: float, until: float, reason: str
+    ) -> bool:
         """Merge the earliest same-class orphan born at `cameras` in [since, until]."""
         orphan_gid = matching.pick_orphan(self.plates.values(), plate, cameras, since, until)
         if orphan_gid is None:
             return False
         orphan = self.plates.pop(orphan_gid)
         self.counters["merged"] += 1
+        self.record(
+            "merged", plate.gid, orphan.born_cam, until, orphan=orphan_gid, reason=reason,
+            orphan_class=orphan.plate_class,
+        )
         for key in orphan.seen_by.items():
             self._binding[(key[0], key[1][0])] = plate.gid
         absorb(plate, orphan, unknown_class=UNKNOWN_CLASS)
@@ -338,7 +391,7 @@ class FusionEngine:
             # Re-detected here under another Pi ID, or arrived late downstream (belt slowed).
             nearby = {plate.last_cam, nxt, self._next_camera(nxt)} - {None}
             since = plate.last_entry_at - self.cfg.fusion.match_window_s
-            if self._claim_orphan(plate, nearby, since, now):
+            if self._claim_orphan(plate, nearby, since, now, "late"):
                 continue
             self._forget(gid)
             if not plate.confirmed:

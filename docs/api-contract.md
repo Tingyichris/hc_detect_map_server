@@ -29,13 +29,22 @@ Auth: `Authorization: Bearer <service-token>` (shared secret, per deployment).
 }
 ```
 
-### `POST /api/ingest/checkpoint-crossings`  (optional audit stream, batched)
+### `POST /api/ingest/fusion-trace`  (fusion decisions, batched about once a second)
+Written to the system log (category `fusion`, source = gid) so a pickup can be explained.
 ```json
 { "event_id": "...", "store_id": "store-001",
-  "crossings": [
-    {"camera_id": "cam_t01", "gid": "p_000417", "class": "red", "ts": 1725800000.98}
+  "items": [
+    {"ts": 1725800000.98, "kind": "handoff", "gid": "p_000417", "camera_id": "cam-3",
+     "from_camera": "cam-2", "skipped": null, "travel_s": 5.6, "expected_s": 6.0,
+     "source": "pi-a5633c71f26b/cam-1", "plate_id": 569, "class": "red"}
   ] }
 ```
+`kind`: `new` (first sighting, provisional gid) · `handoff` (`from_camera`, `skipped`,
+`travel_s`, `expected_s`) · `twin` (second Pi ID on the same camera, `gap_s`) · `reacquire`
+(after `track_lost`, `gap_s`) · `class_changed` (`from_class` → `class`) · `merged`
+(`orphan` folded into `gid`; `reason` fragment | late; `orphan_class`) · `left` (furthest
+camera released it: `left_by`, `waiting_for`, `wait_s`) · `decided` (`billed`; `table_id`,
+`method` or `reason` unconfirmed | turn | no_table) · `restart` (`reason` start | reset | map).
 
 ### `POST /api/ingest/anomalies`
 ```json

@@ -40,7 +40,7 @@ Config: `config/server.toml` (copy `server.example.toml`), overridable by `HCDMA
 | `fusion/travel_time.py` | online per-segment travel-time estimator (median of recent matched entry-to-entry Δt). Replaces belt speed; seeded from `approx_loop_seconds`. |
 | `fusion/plate.py` | `Plate`: one identity (`gid`), which camera holds / last held it, `confirmed`, dashboard motion. |
 | `fusion/matching.py` | pure candidate selection: upstream handoff (incl. skipping one blind camera), same-camera re-acquire, orphan merge. |
-| `fusion/engine.py` | applies camera events to plates; `tick` decides overdue plates → `Departure`. |
+| `fusion/engine.py` | applies camera events to plates; `tick` decides overdue plates → `Departure`. Every decision is appended to `engine.trace` → backend system log (`fusion`). |
 | `fusion/pickup.py` | `Departure` → table attribution (`offbelt_confirmed` / `conservation` / `occluded_suspect`). |
 | `sim/replay.py` | replay a recorded MQTT capture through fusion (`python -m hcdmap_server.sim.replay`). |
 | `fusion/coldstart.py` | inventory plates already on the belt over one loop; counts `estimated` until done. |

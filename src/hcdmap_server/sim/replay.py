@@ -19,7 +19,7 @@ from pathlib import Path
 from ..__main__ import _logical_camera
 from ..config import Config
 from ..fusion.engine import FusionEngine
-from ..fusion.pickup import Pickup, detect
+from ..fusion.pickup import Pickup, decision_record, detect
 from ..map.model import TrackMap
 from ..mqtt.consumer import Consumer
 from ..mqtt.schema import CameraStatus, PlateEvent
@@ -27,8 +27,11 @@ from ..mqtt.schema import CameraStatus, PlateEvent
 TICK_S = 0.1
 
 
-def replay(records: Iterable[dict], track_map: TrackMap, cfg: Config) -> tuple[list[Pickup], dict]:
-    """Feed records in order, ticking every TICK_S of capture time like the live loop."""
+def replay(
+    records: Iterable[dict], track_map: TrackMap, cfg: Config, trace: list[dict] | None = None
+) -> tuple[list[Pickup], dict]:
+    """Feed records in order, ticking every TICK_S of capture time like the live loop.
+    Fusion decisions are appended to `trace` when given (same records as the live log)."""
     engine = FusionEngine(cfg, track_map)
     consumer = Consumer(cfg)
     camera_states: dict[str, str] = {}
@@ -44,9 +47,13 @@ def replay(records: Iterable[dict], track_map: TrackMap, cfg: Config) -> tuple[l
                 pickup = detect(
                     departure, engine.map, camera_states=camera_states, coldstart_done=False
                 )
+                engine.trace.append(decision_record(departure, pickup, engine.map))
                 if pickup is not None:
                     pickups.append(pickup)
             clock += TICK_S
+        if trace is not None:
+            trace.extend(engine.trace)
+        engine.trace.clear()
 
     for record in records:
         ts = float(record["ts"])
@@ -87,6 +94,7 @@ def main() -> None:
     parser.add_argument("capture", type=Path)
     parser.add_argument("--map", type=Path, required=True)
     parser.add_argument("--pickups", type=Path, help="write each pickup as a JSON line")
+    parser.add_argument("--trace", type=Path, help="write each fusion decision as a JSON line")
     args = parser.parse_args()
 
     track_map = TrackMap.from_dict(json.loads(args.map.read_text(encoding="utf-8")))
@@ -94,7 +102,11 @@ def main() -> None:
         records = sorted(
             (json.loads(line) for line in lines if line.strip()), key=lambda r: r["ts"]
         )
-    pickups, stats = replay(records, track_map, Config())
+    trace: list[dict] = []
+    pickups, stats = replay(records, track_map, Config(), trace)
+    if args.trace:
+        with args.trace.open("w", encoding="utf-8") as out:
+            out.writelines(json.dumps(item, ensure_ascii=False) + "\n" for item in trace)
     print(json.dumps(summarize(pickups, stats), ensure_ascii=False, indent=2))
     if args.pickups:
         with args.pickups.open("w", encoding="utf-8") as out:
