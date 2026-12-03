@@ -88,8 +88,9 @@ class FusionEngine:
         edges = {f"{s.upstream_id}>{s.downstream_id}" for s in track_map.segments}
         travel = self._seeded_travel(track_map)
         travel.restore({k: v for k, v in self.travel.snapshot().items() if k in edges})
+        if track_map.version != self.map.version:  # the retained signal repeats on reconnect
+            self.record("map", None, None, time.time(), map_version=track_map.version)
         self.map, self.travel = track_map, travel
-        self.record("restart", None, None, time.time(), reason="map", map_version=track_map.version)
         cameras = set(track_map.cameras)
         self._binding = {
             k: g for k, g in self._binding.items() if k[0] in cameras and g in self.plates

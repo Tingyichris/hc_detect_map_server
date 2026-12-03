@@ -44,7 +44,8 @@ Written to the system log (category `fusion`, source = gid) so a pickup can be e
 (after `track_lost`, `gap_s`) · `class_changed` (`from_class` → `class`) · `merged`
 (`orphan` folded into `gid`; `reason` fragment | late; `orphan_class`) · `left` (furthest
 camera released it: `left_by`, `waiting_for`, `wait_s`) · `decided` (`billed`; `table_id`,
-`method` or `reason` unconfirmed | turn | no_table) · `restart` (`reason` start | reset | map).
+`method` or `reason` unconfirmed | turn | no_table) · `restart` (`reason` start | reset;
+live state cleared) · `map` (new map version; live plates kept).
 
 ### `POST /api/ingest/anomalies`
 ```json
