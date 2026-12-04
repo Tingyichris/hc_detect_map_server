@@ -15,7 +15,8 @@ here), and:
 - detects plates that leave the belt and attributes each to the table where it disappeared.
 
 Results (pickups, anomalies, camera status) are POSTed to `backend`. Live plate positions are
-pushed to `frontend` over WebSocket on :8001. Fusion holds its own restart state locally.
+pushed to `frontend` over WebSocket on :8001. Live plate state is in memory only; a restart
+starts from an empty belt.
 
 ## Run
 
@@ -34,18 +35,16 @@ Config: `config/server.toml` (copy `server.example.toml`), overridable by `HCDMA
 | Module | Responsibility |
 |--------|----------------|
 | `mqtt/schema.py` | pydantic models for the MQTT payloads (mirror `docs/schemas/`). |
-| `mqtt/consumer.py` | subscribe `sushi/<store>/#`, validate, drop-detect via `seq`, quarantine bad payloads / large clock skew. |
-| `map/model.py` | typed map (`Track`, `Camera`, `Segment`); load from `GET backend/api/maps/current`; hot-reload on `config/map`. |
+| `mqtt/consumer.py` | subscribe `sushi/#`, validate, quarantine bad payloads / unknown topics. |
+| `map/model.py` | typed map (`TrackMap`, `Camera`, `Segment`); load from `GET backend/api/maps/current`; hot-reload on `config/map`. |
 | `map/geometry.py` | polyline → arc-length `s`; project pixel → `s`; loop distance with wrap; segments from counting lines. **Pure, unit-tested.** |
 | `fusion/travel_time.py` | online per-segment travel-time estimator (median of recent matched entry-to-entry Δt). Replaces belt speed; seeded from `approx_loop_seconds`. |
 | `fusion/plate.py` | `Plate`: one identity (`gid`), which camera holds / last held it, `confirmed`, dashboard motion. |
 | `fusion/matching.py` | pure candidate selection: upstream handoff (incl. skipping one blind camera), same-camera re-acquire, orphan merge. |
 | `fusion/engine.py` | applies camera events to plates; `tick` decides overdue plates → `Departure`. Every decision is appended to `engine.trace` → backend system log (`fusion`). |
 | `fusion/pickup.py` | `Departure` → table attribution (`offbelt_confirmed` / `conservation` / `occluded_suspect`). |
+| `fusion/visibility.py` | which plates the live map shows. |
 | `sim/replay.py` | replay a recorded MQTT capture through fusion (`python -m hcdmap_server.sim.replay`). |
-| `fusion/coldstart.py` | inventory plates already on the belt over one loop; counts `estimated` until done. |
-| `track/state.py` | `TrackState`: plates, per-table tallies, integrity. Snapshot-serialisable. |
-| `state/snapshot.py` | periodic local snapshot + restore (survives backend downtime). |
 | `sink/backend_client.py` | idempotent `POST` to backend with deterministic `event_id`; durable local retry queue. |
 | `ws/server.py` | FastAPI WS on :8001 → `plates` / `camera_status` / `pickup` / `belt`. |
 

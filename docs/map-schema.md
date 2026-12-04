@@ -43,16 +43,15 @@ cameras:
 
 ## Derived by `server` (never authored)
 
-- `path_px` → fine polyline → cumulative length → normalised arc-length `s in [0, 1)`.
-- Each `view_span_px` pair → `[s_start, s_end]` by projecting onto the polyline.
-- `counting_point_px` → `s_c`.
-- Counting lines ordered around the loop → **segments** between consecutive lines.
-- Adjacent camera spans compared:
-  - `span_B.start < span_A.end` → **overlap region** → simultaneous-detection de-dup.
-  - `span_B.start > span_A.end` → **gap** → dead-reckon across it; expected segment travel
-    time from the estimator (seeded by `approx_loop_seconds * gap_len / loop_len`).
-- Per-segment table membership (with `role: table`, 1:1) → which table(s) a pickup in that
-  segment is attributed to.
+- `path_px` → polyline → cumulative length → normalised arc-length `s in [0, 1)`.
+- `marker_px` (or `counting_point_px`) → the camera's checkpoint `s_c`.
+- Checkpoints ordered around the loop → **segments** between consecutive cameras. A camera's
+  span is its segment; hand-drawn `view_span_px` and `pickup_zone_px` are not used by fusion.
+- Expected segment travel time is seeded by `approx_loop_seconds * segment_len` and then
+  learned from matched plates.
+- A camera with `turn_point_px` starts a handoff-only segment (never billed).
+- Per-segment table membership (`role: table` cameras whose checkpoint lies in the segment)
+  → which table a pickup in that segment is attributed to.
 
 ## Editor validation (before save)
 

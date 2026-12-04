@@ -5,7 +5,7 @@ description: Run the fake-Pi MQTT traffic generator against the local broker so 
 
 # Run the fake Pi simulator
 
-Publishes realistic `sushi/<store>/events` and `sushi/<store>/status` messages for a whole set
+Publishes realistic `sushi/events/<camera>` and `sushi/status/<camera>` messages for a whole set
 of cameras, driving virtual plates around a loop.
 
 ## Steps

@@ -15,14 +15,12 @@ mosquitto_sub -t 'sushi/#' -F '{"topic":"%t","payload":%p,"ts":%U}' > capture.js
 
 ## Replay
 
-There is no dedicated replay CLI yet — build one under `src/hcdmap_server/sim/replay.py` that:
+```
+python -m hcdmap_server.sim.replay capture.jsonl --map map.json [--pickups out.jsonl] [--trace trace.jsonl]
+```
 
-1. Loads the map (from a local JSON fixture or a running backend).
-2. Constructs a `FusionEngine` directly (no MQTT, no broker).
-3. Iterates the capture in `ts` order, calling `engine.on_event(PlateEvent.model_validate(payload))`
-   for `events/*` topics and feeding `camera_status` for `status/*`.
-4. Calls `engine.tick(ts)` at a fixed cadence between messages.
-5. Collects emitted pickups and prints a table: `gid, table_id, method, confidence, ts`.
-
-Support `--speed N` (wall-clock multiplier) and `--assert expected_pickups.json` (diff emitted
-vs expected for CI). Keep it dependency-free beyond the package itself.
+`map.json` is the document served by `GET /api/maps/current`. The replay feeds the capture in
+`ts` order through a `FusionEngine` (no broker, no backend), ticking every 0.1 s of capture
+time like the live loop, and prints pickups per table / method / segment plus event counters.
+`--pickups` writes each pickup as a JSON line; `--trace` writes every fusion decision (the same
+records the live server sends to the system log).

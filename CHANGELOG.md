@@ -1,5 +1,7 @@
 # Codex 與 Claude 共用修改紀錄
 
+- 2026-12-04（Claude）：清除沒有使用的程式碼，行為不變。刪除 `track/state.py`（TrackState）與 `fusion/coldstart.py`（ColdStart），兩者從未被呼叫；`pickup.detect` 拿掉恆為 False 的 `coldstart_done` 參數（拿取的 integrity 原本就一律是 `estimated` 或 `degraded`）。設定移除未使用的 `fusion.camera_offline_after_s`、`fusion.max_clock_skew_s`、`backend.max_retry_queue` 與整個 `[state]` 區段；舊的 server.toml 仍可載入，多出的鍵只會記一筆警告並忽略（以前未知鍵會讓啟動失敗）。地圖模型移除伺服器沒用到的 `pickup_zone`、`has_overlap`、`gap_len`、`floorplan`；`SegmentEstimator` 移除未使用的 `window`。`scripts/dev_broker.py` 改用共用的 `_aio.run`。更新 CLAUDE.md、docs/map-schema.md 與 replay／sim 說明中已過時的描述。
+
 - 2026-12-03（Claude）：融合判斷寫入系統紀錄。每個判斷（新建、交接、重複編號、追丟接回、變色、合併、離開最後鏡頭、判定拿取或不記帳＋原因、重啟）記成一筆，約每秒一批送後端 `POST /api/ingest/fusion-trace`，在系統紀錄頁用 gid 搜尋即可看到整條路徑。`sim/replay.py` 新增 `--trace` 輸出同樣的紀錄。移除已無用的 `crossings` 回報路徑。
 
 - 2026-12-02（Claude）：同一台鏡頭在前一盤 entry 後 1.5 秒內（`twin_window_s`）又出現新的 Pi 編號，視為同一盤的第二個編號，直接綁到該盤，不再搶上游其他盤的身分；兩個編號都結束才算離開這台鏡頭。依據：穩定鏡頭上相鄰真實盤子至少相隔約 2.5 秒。重播 12/2 下午 30 分鐘（沒人拿盤）：誤記 13 → 2；模擬拿盤（非轉彎鏡頭）乾淨資料 20/20、雜訊資料 28/30 抓到且桌號正確。
