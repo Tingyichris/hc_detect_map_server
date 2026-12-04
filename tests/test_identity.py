@@ -46,7 +46,7 @@ def test_plate_missing_at_the_next_two_cameras_is_billed_to_the_last_table():
 
     assert engine.tick(27.9) == []  # deadline: 0 + 14 (a>b) + 14 (b>c)
     [departure] = engine.tick(28.1)
-    pickup = detect(departure, engine.map, camera_states={}, coldstart_done=False)
+    pickup = detect(departure, engine.map, camera_states={})
 
     assert (departure.camera_id, departure.next_camera_id) == ("cam_a", "cam_b")
     assert (pickup.table_id, pickup.method, pickup.ts) == ("TA", "conservation", 3.0)
@@ -72,7 +72,7 @@ def test_taken_in_view_is_billed_to_that_camera_not_the_previous_one():
     engine.on_event(lost("cam_b", 7, "red", 13.3, last_seen_at=11.0))
 
     [departure] = engine.tick(10.0 + 14 + 24 + 0.1)  # b>c then c>a windows
-    pickup = detect(departure, engine.map, camera_states={}, coldstart_done=False)
+    pickup = detect(departure, engine.map, camera_states={})
     assert (departure.camera_id, departure.left_by, pickup.table_id) == (
         "cam_b",
         "track_lost",
@@ -122,7 +122,7 @@ def test_a_detection_only_one_camera_saw_is_never_billed():
 
     [departure] = engine.tick(60.0)
     assert not departure.confirmed
-    assert detect(departure, engine.map, camera_states={}, coldstart_done=False) is None
+    assert detect(departure, engine.map, camera_states={}) is None
     assert engine.counters["unconfirmed_departure"] == 1
 
 
@@ -198,7 +198,7 @@ def test_turn_segment_forgets_a_missing_plate_without_billing():
     engine.on_event(event("cam_a", "exit", 1, "red", 3.0))
 
     [departure] = engine.tick(28.1)
-    assert detect(departure, track_map, camera_states={}, coldstart_done=False) is None
+    assert detect(departure, track_map, camera_states={}) is None
     assert engine.plates == {}
 
 
@@ -207,9 +207,7 @@ def test_blind_next_camera_marks_the_pickup_occluded():
     _confirmed_at_a(engine)
     engine.on_event(event("cam_a", "exit", 1, "red", 3.0))
     [departure] = engine.tick(28.1)
-    pickup = detect(
-        departure, engine.map, camera_states={"cam_b": "degraded"}, coldstart_done=False
-    )
+    pickup = detect(departure, engine.map, camera_states={"cam_b": "degraded"})
     assert (pickup.method, pickup.table_id, pickup.integrity) == (
         "occluded_suspect",
         "TB",

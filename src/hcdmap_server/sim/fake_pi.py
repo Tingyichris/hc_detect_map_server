@@ -206,7 +206,7 @@ class FakePi:
             span = max(self._forward_gap(cam.s_start, cam.s_end), 1e-4)
             await self._event(client, cam.id, "entry", plate_id, plate_class)
             steps = 4
-            for k in range(1, steps):
+            for _ in range(1, steps):
                 await asyncio.sleep((span / speed) / steps)
                 if not self._is_active_camera(cam.id):
                     break

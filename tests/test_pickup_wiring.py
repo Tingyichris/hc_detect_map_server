@@ -25,7 +25,7 @@ def test_catch_becomes_offbelt_pickup_body_for_backend():
     engine.on_event(event("cam_a", "catch", 7, "red", 11.0))
 
     [departure] = engine.tick(16.1)
-    pickup = detect(departure, engine.map, camera_states={}, coldstart_done=False)
+    pickup = detect(departure, engine.map, camera_states={})
     body = _pickup_body(cfg, pickup)
 
     assert pickup.method == "offbelt_confirmed"
@@ -58,7 +58,7 @@ def test_segment_attributes_only_its_upstream_table():
     engine.on_event(event("cam_a", "entry", 7, "red", 10.0))
     engine.on_event(event("cam_a", "exit", 7, "red", 11.0))
     [departure] = engine.tick(16.1)
-    pickup = detect(departure, tm, camera_states={}, coldstart_done=False)
+    pickup = detect(departure, tm, camera_states={})
     assert (pickup.method, pickup.table_id, pickup.confidence) == ("conservation", "T01", 0.75)
 
 

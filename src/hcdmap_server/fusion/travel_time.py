@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 @dataclass(slots=True)
 class SegmentEstimator:
     seed_s: float
-    window: int = 50
     _samples: deque[float] = field(default_factory=lambda: deque(maxlen=50))
 
     def observe(self, dt: float) -> None:

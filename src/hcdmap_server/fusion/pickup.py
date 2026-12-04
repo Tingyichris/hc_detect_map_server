@@ -30,7 +30,7 @@ class Pickup:
     method: str  # offbelt_confirmed | conservation | occluded_suspect
     segment: tuple[str, str]
     kitchen_removal: bool
-    integrity: str  # ok | estimated | degraded
+    integrity: str  # estimated | degraded
 
 
 def detect(
@@ -38,7 +38,6 @@ def detect(
     track_map: TrackMap,
     *,
     camera_states: dict[str, str],
-    coldstart_done: bool,
 ) -> Pickup | None:
     up_id, dn_id = departure.camera_id, departure.next_camera_id
     seg = next(
@@ -55,7 +54,7 @@ def detect(
         "conservation",
         0.75 if len(tables) == 1 else 0.5,
         up_id,
-        ("ok" if coldstart_done else "estimated"),
+        "estimated",
     )
     blind = [c for c in (up_id, dn_id) if camera_states.get(c) in ("degraded", "offline")]
     if departure.left_by == "catch":

@@ -44,9 +44,7 @@ def replay(
         clock = until if clock is None else clock
         while clock <= until:
             for departure in engine.tick(clock):
-                pickup = detect(
-                    departure, engine.map, camera_states=camera_states, coldstart_done=False
-                )
+                pickup = detect(departure, engine.map, camera_states=camera_states)
                 engine.trace.append(decision_record(departure, pickup, engine.map))
                 if pickup is not None:
                     pickups.append(pickup)

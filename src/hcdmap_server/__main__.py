@@ -164,9 +164,7 @@ async def _tick_loop(cfg, engine_ref: dict, sink: BackendSink, hub: Hub):
         engine: FusionEngine = engine_ref["engine"]
         camera_states = engine_ref.get("camera_states", {})
         for departure in engine.tick(now):
-            pickup = detect_pickup(
-                departure, engine.map, camera_states=camera_states, coldstart_done=False,
-            )
+            pickup = detect_pickup(departure, engine.map, camera_states=camera_states)
             engine.trace.append(decision_record(departure, pickup, engine.map))
             if pickup is None:
                 continue

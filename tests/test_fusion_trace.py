@@ -20,7 +20,7 @@ def test_a_billed_plate_leaves_its_whole_path_in_the_trace():
     engine.on_event(event("cam_a", "exit", 1, "orange", 3.0))
     engine.on_event(event("cam_a", "exit", 2, "orange", 3.2))
     [departure] = engine.tick(28.1)
-    pickup = detect(departure, engine.map, camera_states={}, coldstart_done=False)
+    pickup = detect(departure, engine.map, camera_states={})
     engine.trace.append(decision_record(departure, pickup, engine.map))
 
     assert _kinds(engine) == [
@@ -43,7 +43,7 @@ def test_a_plate_only_one_camera_saw_is_recorded_as_not_billed():
     engine.on_event(event("cam_a", "entry", 1, "red", 0.0))
     engine.on_event(event("cam_a", "exit", 1, "red", 3.0))
     [departure] = engine.tick(60.0)
-    pickup = detect(departure, engine.map, camera_states={}, coldstart_done=False)
+    pickup = detect(departure, engine.map, camera_states={})
     record = decision_record(departure, pickup, engine.map)
 
     assert pickup is None

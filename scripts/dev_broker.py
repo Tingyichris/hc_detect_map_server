@@ -1,6 +1,6 @@
 """Tiny local MQTT broker for development when Docker/Mosquitto isn't available.
 
-    python scripts/dev_broker.py
+    python scripts/dev_broker.py      # needs hcdmap_server importable (pip install -e .)
 
 Uses amqtt (pure Python, MQTT 3.1.1). The real deployment uses Mosquitto — clients speak
 plain MQTT 3.1.1 either way.
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 
 from amqtt.broker import Broker
 
@@ -34,12 +33,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.platform == "win32":
-        # Match the clients: SelectorEventLoop (Proactor lacks add_reader/add_writer).
-        try:
-            asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
-        except TypeError:
-            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-            asyncio.run(main())
-    else:
-        asyncio.run(main())
+    # Match the clients: SelectorEventLoop on Windows (Proactor lacks add_reader/add_writer).
+    from hcdmap_server._aio import run
+
+    run(main())

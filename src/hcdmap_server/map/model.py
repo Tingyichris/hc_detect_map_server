@@ -22,7 +22,6 @@ class Camera:
     counting_s: float
     span: tuple[float, float]              # (s_start, s_end) along the loop
     table_id: str | None = None
-    pickup_zone: tuple[float, float] | None = None
     turn_point_s: float | None = None
 
 
@@ -32,10 +31,8 @@ class Segment:
     downstream_id: str
     s0: float
     s1: float
-    tables: list[str] = field(default_factory=list)   # role: table cameras whose span falls here
-    has_overlap: bool = False                          # adjacent spans overlap -> simultaneous de-dup
-    gap_len: float = 0.0                               # >0 -> dead-reckon across this segment
-    handoff_only: bool = False                         # turn point: do not infer pickup here
+    tables: list[str] = field(default_factory=list)  # role: table cameras whose span falls here
+    handoff_only: bool = False  # turn point: do not infer pickup here
 
 
 @dataclass(slots=True)
@@ -47,7 +44,6 @@ class TrackMap:
     source_to_camera: dict[str, str]
     segments: list[Segment]
     approx_loop_seconds: float | None
-    floorplan: dict[str, Any]
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "TrackMap":
@@ -62,10 +58,6 @@ class TrackMap:
             # Camera markers are the canonical checkpoints. Older map versions may contain
             # hand-drawn spans/counting points that no longer line up with the marker.
             checkpoint_px = c.get("marker_px") or c["counting_point_px"]
-            zone = None
-            if c.get("pickup_zone_px"):
-                z = c["pickup_zone_px"]
-                zone = (geom.project(tuple(z[0])), geom.project(tuple(z[1])))
             source_id = str(c.get("source_id") or c["id"])
             if any(camera.source_id == source_id for camera in cameras.values()):
                 raise ValueError(f"duplicate camera source_id: {source_id}")
@@ -76,7 +68,6 @@ class TrackMap:
                 counting_s=geom.project(tuple(checkpoint_px)),
                 span=span,
                 table_id=c.get("table_id"),
-                pickup_zone=zone,
                 turn_point_s=(geom.project(tuple(c["turn_point_px"])) if c.get("turn_point_px") else None),
             )
 
@@ -107,7 +98,6 @@ class TrackMap:
             source_to_camera={camera.source_id: camera.id for camera in cameras.values()},
             segments=segments,
             approx_loop_seconds=track.get("approx_loop_seconds"),
-            floorplan=d.get("floorplan", {}),
         )
 
 
