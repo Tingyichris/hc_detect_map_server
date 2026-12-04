@@ -10,7 +10,6 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "httpx>=0.27",          # idempotent result feed to backend
     "pyyaml>=6.0",
-    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]

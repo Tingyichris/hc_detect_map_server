@@ -1,55 +1,45 @@
-"""Load config from TOML with HCDMAP_* env-var overrides."""
+"""Server settings: values from `constants.py`, overridable by HCDMAP_* env vars (start.py)."""
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import dataclass, field, fields
-
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover - 3.10 fallback
-    import tomli as tomllib
-from pathlib import Path
 from typing import Any
 
-log = logging.getLogger(__name__)
-DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "server.toml"
+from . import constants as C
 
 
 @dataclass(slots=True)
 class MqttCfg:
-    host: str = "localhost"
-    port: int = 1883
-    username: str = ""
-    password: str = ""
-    client_id: str = "hcdmap-server"
+    host: str = C.MQTT_HOST
+    port: int = C.MQTT_PORT
+    username: str = C.MQTT_USERNAME
+    password: str = C.MQTT_PASSWORD
+    client_id: str = C.MQTT_CLIENT_ID
 
 
 @dataclass(slots=True)
 class BackendCfg:
-    url: str = "http://localhost:8000"
-    service_token: str = "dev-service-token"
-    retry_queue_path: str = "state/retry_queue.jsonl"
+    url: str = C.BACKEND_URL
+    service_token: str = C.BACKEND_SERVICE_TOKEN
+    retry_queue_path: str = C.BACKEND_RETRY_QUEUE_PATH
 
 
 @dataclass(slots=True)
 class WsCfg:
-    host: str = "0.0.0.0"
-    port: int = 8001
+    host: str = C.WS_HOST
+    port: int = C.WS_PORT
 
 
 @dataclass(slots=True)
 class FusionCfg:
-    match_window_s: float = 2.0
-    # A camera's new Pi ID this soon after its `track_lost` continues the same plate.
-    reacquire_window_s: float = 5.0
-    # A second Pi ID entering the same camera this soon after a plate is the same plate.
-    twin_window_s: float = 1.5
+    match_window_s: float = C.FUSION_MATCH_WINDOW_S
+    reacquire_window_s: float = C.FUSION_REACQUIRE_WINDOW_S
+    twin_window_s: float = C.FUSION_TWIN_WINDOW_S
 
 
 @dataclass(slots=True)
 class Config:
-    store_id: str = "store-001"
+    store_id: str = C.STORE_ID
     mqtt: MqttCfg = field(default_factory=MqttCfg)
     backend: BackendCfg = field(default_factory=BackendCfg)
     ws: WsCfg = field(default_factory=WsCfg)
@@ -65,32 +55,8 @@ def _apply_env(prefix: str, obj: Any) -> None:
             setattr(obj, f.name, type(cur)(raw) if not isinstance(cur, bool) else raw == "1")
 
 
-def _section(cls: type, name: str, data: dict[str, Any]) -> Any:
-    """Build one config section. Keys it no longer has (removed settings still present in an
-    older server.toml) are logged and ignored instead of failing startup."""
-    raw = data.get(name, {})
-    known = {f.name for f in fields(cls)}
-    for key in sorted(set(raw) - known):
-        log.warning("ignoring unknown config key [%s] %s", name, key)
-    return cls(**{k: v for k, v in raw.items() if k in known})
-
-
-def load(path: Path | None = None) -> Config:
-    path = path or DEFAULT_PATH
-    data: dict[str, Any] = {}
-    if path.exists():
-        data = tomllib.loads(path.read_text())
-
-    cfg = Config(
-        store_id=data.get("store_id", "store-001"),
-        mqtt=_section(MqttCfg, "mqtt", data),
-        backend=_section(BackendCfg, "backend", data),
-        ws=_section(WsCfg, "ws", data),
-        fusion=_section(FusionCfg, "fusion", data),
-    )
-    for name in sorted(set(data) - {"store_id", "mqtt", "backend", "ws", "fusion"}):
-        log.warning("ignoring unknown config key %s", name)
-
+def load() -> Config:
+    cfg = Config()
     if "HCDMAP_STORE_ID" in os.environ:
         cfg.store_id = os.environ["HCDMAP_STORE_ID"]
     _apply_env("HCDMAP_MQTT", cfg.mqtt)

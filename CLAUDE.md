@@ -28,7 +28,7 @@ python -m hcdmap_server.sim.fake_pi --scenario normal   # traffic without hardwa
 pytest
 ```
 
-Config: `config/server.toml` (copy `server.example.toml`), overridable by `HCDMAP_*` env vars.
+Config: edit `src/hcdmap_server/constants.py` (production values, incl. credentials) and restart. `HCDMAP_*` env vars override them (used only by `start.py` for local runs).
 
 ## Module map
 
