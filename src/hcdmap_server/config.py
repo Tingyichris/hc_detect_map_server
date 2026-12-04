@@ -1,6 +1,7 @@
 """Load config from TOML with HCDMAP_* env-var overrides."""
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field, fields
 
@@ -11,6 +12,7 @@ except ModuleNotFoundError:  # pragma: no cover - 3.10 fallback
 from pathlib import Path
 from typing import Any
 
+log = logging.getLogger(__name__)
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "server.toml"
 
 
@@ -28,7 +30,6 @@ class BackendCfg:
     url: str = "http://localhost:8000"
     service_token: str = "dev-service-token"
     retry_queue_path: str = "state/retry_queue.jsonl"
-    max_retry_queue: int = 50000
 
 
 @dataclass(slots=True)
@@ -44,16 +45,6 @@ class FusionCfg:
     reacquire_window_s: float = 5.0
     # A second Pi ID entering the same camera this soon after a plate is the same plate.
     twin_window_s: float = 1.5
-    # Deprecated compatibility setting. Retained MQTT session state is authoritative.
-    camera_offline_after_s: float = 30.0
-    max_clock_skew_s: float = 3.0
-
-
-@dataclass(slots=True)
-class StateCfg:
-    snapshot_path: str = "state/track.snapshot"
-    snapshot_interval_s: float = 10.0
-    coldstart_replay_s: float = 180.0
 
 
 @dataclass(slots=True)
@@ -63,7 +54,6 @@ class Config:
     backend: BackendCfg = field(default_factory=BackendCfg)
     ws: WsCfg = field(default_factory=WsCfg)
     fusion: FusionCfg = field(default_factory=FusionCfg)
-    state: StateCfg = field(default_factory=StateCfg)
 
 
 def _apply_env(prefix: str, obj: Any) -> None:
@@ -75,6 +65,16 @@ def _apply_env(prefix: str, obj: Any) -> None:
             setattr(obj, f.name, type(cur)(raw) if not isinstance(cur, bool) else raw == "1")
 
 
+def _section(cls: type, name: str, data: dict[str, Any]) -> Any:
+    """Build one config section. Keys it no longer has (removed settings still present in an
+    older server.toml) are logged and ignored instead of failing startup."""
+    raw = data.get(name, {})
+    known = {f.name for f in fields(cls)}
+    for key in sorted(set(raw) - known):
+        log.warning("ignoring unknown config key [%s] %s", name, key)
+    return cls(**{k: v for k, v in raw.items() if k in known})
+
+
 def load(path: Path | None = None) -> Config:
     path = path or DEFAULT_PATH
     data: dict[str, Any] = {}
@@ -83,12 +83,13 @@ def load(path: Path | None = None) -> Config:
 
     cfg = Config(
         store_id=data.get("store_id", "store-001"),
-        mqtt=MqttCfg(**data.get("mqtt", {})),
-        backend=BackendCfg(**data.get("backend", {})),
-        ws=WsCfg(**data.get("ws", {})),
-        fusion=FusionCfg(**data.get("fusion", {})),
-        state=StateCfg(**data.get("state", {})),
+        mqtt=_section(MqttCfg, "mqtt", data),
+        backend=_section(BackendCfg, "backend", data),
+        ws=_section(WsCfg, "ws", data),
+        fusion=_section(FusionCfg, "fusion", data),
     )
+    for name in sorted(set(data) - {"store_id", "mqtt", "backend", "ws", "fusion"}):
+        log.warning("ignoring unknown config key %s", name)
 
     if "HCDMAP_STORE_ID" in os.environ:
         cfg.store_id = os.environ["HCDMAP_STORE_ID"]
@@ -96,5 +97,4 @@ def load(path: Path | None = None) -> Config:
     _apply_env("HCDMAP_BACKEND", cfg.backend)
     _apply_env("HCDMAP_WS", cfg.ws)
     _apply_env("HCDMAP_FUSION", cfg.fusion)
-    _apply_env("HCDMAP_STATE", cfg.state)
     return cfg
